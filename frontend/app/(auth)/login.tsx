@@ -2,7 +2,6 @@ import { Link, router } from 'expo-router';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -65,11 +64,8 @@ export default function LoginScreen() {
     if (!isEmailValid || !isPasswordValid) return;
     setIsSubmitting(true);
     try {
-      console.log('Attempting login with email:', email.trim());
       const { data, error } = await signInWithEmail(email.trim(), password);
-      console.log('Login response:', { hasData: !!data, hasError: !!error, error: error?.message });
       if (error) {
-        console.error('Login error:', error);
         if (error.message.includes('Invalid login credentials')) {
           setErrorMessage('Invalid email or password. Please try again.');
         } else if (error.message.includes('Email not confirmed')) {
@@ -77,13 +73,12 @@ export default function LoginScreen() {
         } else if (
           error.message.includes('UnknownHostException') ||
           error.message.includes('Unable to resolve host') ||
-          error.message.includes('No address associated with hostname')
+          error.message.includes('No address associated with hostname') ||
+          error.message.includes('fetch')
         ) {
           setErrorMessage(
-            'Cannot reach Supabase (UnknownHostException). Check your internet connection or verify if your Supabase project is paused.',
+            'Could not connect to the sign-in service. Check your internet connection and device DNS or VPN settings, then try again. If it keeps happening, verify the Supabase URL in the app configuration.',
           );
-        } else if (error.message.includes('fetch')) {
-          setErrorMessage('Network error. Please check your internet connection and try again.');
         } else {
           setErrorMessage(error.message);
         }
@@ -135,20 +130,24 @@ export default function LoginScreen() {
       if (
         errorMsg.includes('UnknownHostException') ||
         errorMsg.includes('Unable to resolve host') ||
-        errorMsg.includes('No address associated with hostname')
+        errorMsg.includes('No address associated with hostname') ||
+        errorMsg.includes('fetch') ||
+        errorMsg.includes('network')
       ) {
         setErrorMessage(
-          'Cannot reach Supabase (UnknownHostException). Check your internet connection or verify if your Supabase project is paused.',
+          'Could not connect to the sign-in service. Check your internet connection and device DNS or VPN settings, then try again. If it keeps happening, verify the Supabase URL in the app configuration.',
         );
-      } else if (errorMsg.includes('fetch') || errorMsg.includes('network')) {
-        setErrorMessage('Network error. Please check your internet connection and try again.');
       } else {
         setErrorMessage(errorMsg);
       }
       setIsSubmitting(false);
     }
   };
-  const continueLocally = () => router.replace('/(tabs)/home');
+
+  const continueLocally = () => {
+    console.log('Continuing in demo/offline mode, navigating to home');
+    router.replace('/(tabs)/home');
+  };
 
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
@@ -333,9 +332,8 @@ export default function LoginScreen() {
                 {/* Social Auth Buttons */}
                 <SocialAuthButtons
                   onGooglePress={handleGoogleSignIn}
-                  onApplePress={() => Alert.alert('Apple Sign In', 'Apple Sign In is coming soon.')}
-                  onGithubPress={() => Alert.alert('GitHub Sign In', 'GitHub Sign In is coming soon.')}
                   isGoogleLoading={isGoogleLoading}
+                  disabled={isSubmitting}
                   dividerText="or continue with"
                 />
 
@@ -360,19 +358,10 @@ export default function LoginScreen() {
               </>
             ) : (
               <View style={styles.localAccess}>
-                <Text style={styles.formTitle}>Your journal is ready</Text>
+                <Text style={styles.formTitle}>Authentication Required</Text>
                 <Text style={styles.localMessage}>
-                  Cloud account is optional. You can store your memories privately on this device.
+                  Supabase configuration is missing. Please contact your administrator.
                 </Text>
-                <Pressable
-                  onPress={continueLocally}
-                  style={({ pressed }) => [
-                    styles.primaryButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Text style={styles.primaryButtonText}>Continue without account</Text>
-                </Pressable>
               </View>
             )}
           </View>
@@ -573,36 +562,6 @@ function createStyles(colors: ThemeColors, mode: 'dark' | 'light') {
       textAlign: 'center',
       lineHeight: 18,
     },
-    offlineFallbackBtn: {
-      marginTop: 8,
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      backgroundColor: isDark ? 'rgba(180, 190, 254, 0.15)' : 'rgba(114, 135, 253, 0.12)',
-      borderRadius: 8,
-      alignItems: 'center',
-      borderWidth: 1,
-      borderColor: isDark ? 'rgba(180, 190, 254, 0.3)' : 'rgba(114, 135, 253, 0.25)',
-    },
-    offlineFallbackText: {
-      fontSize: 12.5,
-      fontWeight: '600',
-      color: colors.accent,
-    },
-    demoModeLink: {
-      alignSelf: 'center',
-      paddingVertical: 6,
-    },
-    demoModeText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.accent,
-    },
-    rememberMeContainer: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      marginTop: 8,
-    },
     rememberMeBox: {
       width: 20,
       height: 20,
@@ -612,6 +571,31 @@ function createStyles(colors: ThemeColors, mode: 'dark' | 'light') {
       backgroundColor: 'transparent',
       justifyContent: 'center',
       alignItems: 'center',
+    },
+    offlineFallbackBtn: {
+      marginTop: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      backgroundColor: isDark ? 'rgba(180, 190, 254, 0.18)' : 'rgba(114, 135, 253, 0.14)',
+      borderRadius: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(180, 190, 254, 0.35)' : 'rgba(114, 135, 253, 0.3)',
+    },
+    offlineFallbackText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.accent,
+    },
+    demoModeLink: {
+      alignSelf: 'center',
+      paddingVertical: 8,
+      marginTop: 2,
+    },
+    demoModeText: {
+      fontSize: 13.5,
+      fontWeight: '600',
+      color: colors.accent,
     },
     rememberMeBoxChecked: {
       backgroundColor: colors.accent,

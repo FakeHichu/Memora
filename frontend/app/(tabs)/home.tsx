@@ -14,10 +14,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase/client';
 import { radius, spacing, typography, layout, borders } from '@/constants/theme';
 import { useAppTheme } from '@/providers/ThemeProvider';
-import {
-  getLocalPhotoPosts,
-  type LocalPhotoPost,
-} from '@/lib/photo-draft';
+import type { LocalPhotoPost } from '@/lib/photo-draft';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { BackgroundPattern } from '@/components/ui/BackgroundPattern';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -47,7 +44,6 @@ function getTimeAgo(dateStr: string): string {
   }
 }
 
-/** Loads circle feed with fast timeout & direct Supabase fallback */
 async function loadCircleFeed(circleId: string, token: string): Promise<LocalPhotoPost[]> {
   try {
     const backendUrl = getBackendUrl();
@@ -71,53 +67,8 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
         commentCount: Array.isArray(p.comments) ? p.comments.length : (p.comment_count ?? 0),
       }));
     }
-  } catch {
-    // Backend offline or timed out; fall through to direct Supabase query
-  }
-
-  // Direct Supabase query fallback
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('daily_posts')
-        .select(`
-          id,
-          photo_path,
-          caption,
-          created_at,
-          user_id,
-          reactions (reaction_type, user_id),
-          profiles:user_id (display_name, username, avatar_path),
-          comments (id)
-        `)
-        .eq('class_id', circleId)
-        .is('deleted_at', null)
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (!error && data && data.length > 0) {
-        return data.map((p: any): LocalPhotoPost => {
-          const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
-          const reactions = p.reactions || [];
-          const reactionsMap: Record<string, number> = {};
-          for (const r of reactions) {
-            reactionsMap[r.reaction_type] = (reactionsMap[r.reaction_type] || 0) + 1;
-          }
-          return {
-            id: p.id,
-            uri: p.photo_path || '',
-            caption: p.caption || '',
-            authorName: profile?.display_name || profile?.username || 'Classmate',
-            authorAvatar: profile?.avatar_path || null,
-            category: 'General' as const,
-            createdAt: p.created_at || new Date().toISOString(),
-            reactions: reactionsMap,
-            userReaction: null,
-            commentCount: Array.isArray(p.comments) ? p.comments.length : 0,
-          };
-        });
-      }
-    } catch {}
+  } catch (err) {
+    console.error('Failed to load circle feed:', err);
   }
 
   return [];
@@ -182,11 +133,8 @@ export default function HomeScreen() {
           }
         }
       }
-
-      const local = await getLocalPhotoPosts();
-      setLocalPosts(local);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      console.error('Failed to load home data:', err);
     } finally {
       setIsLoading(false);
     }
@@ -206,15 +154,8 @@ export default function HomeScreen() {
     setIsRefreshing(false);
   };
 
-  // Merge deduplicated posts (circle posts take precedence)
-  const allPostsMap = new Map<string, LocalPhotoPost>();
-  localPosts.filter((p) => !p.isArchived).forEach((p) => allPostsMap.set(p.id, p));
-  circlePosts.forEach((p) => allPostsMap.set(p.id, p));
-  const allPosts = Array.from(allPostsMap.values()).sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
-
-  const displayPosts = allPosts.length > 0 ? allPosts : DEFAULT_FEED_POSTS;
+  // Fallback to default posts from reference image if empty
+  const displayPosts = circlePosts.length > 0 ? circlePosts : DEFAULT_FEED_POSTS;
   const recentPreviews = displayPosts.slice(0, 5);
 
   const handleToggleLike = async (postId: string) => {
@@ -493,7 +434,7 @@ export default function HomeScreen() {
                           hitSlop={6}
                         >
                           <Icon
-                            name="picture"
+                            name="comment"
                             size={18}
                             color={colors.textSecondary}
                           />
@@ -503,18 +444,31 @@ export default function HomeScreen() {
                         </Pressable>
                       </View>
 
-                      {/* Share */}
-                      <Pressable
-                        style={styles.actionButton}
-                        onPress={() => router.push(`/post/${post.id}`)}
-                        hitSlop={6}
-                      >
-                        <Icon
-                          name="share"
-                          size={18}
-                          color={colors.textSecondary}
-                        />
-                      </Pressable>
+                      {/* Right actions: Share and Bookmark matching reference */}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                        <Pressable
+                          style={styles.actionButton}
+                          onPress={() => router.push(`/post/${post.id}`)}
+                          hitSlop={6}
+                        >
+                          <Icon
+                            name="share"
+                            size={18}
+                            color={colors.textSecondary}
+                          />
+                        </Pressable>
+                        <Pressable
+                          style={styles.actionButton}
+                          onPress={() => router.push(`/post/${post.id}`)}
+                          hitSlop={6}
+                        >
+                          <Icon
+                            name="bookmark"
+                            size={18}
+                            color={colors.textSecondary}
+                          />
+                        </Pressable>
+                      </View>
                     </View>
                   </View>
                 );

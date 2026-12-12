@@ -1,10 +1,24 @@
 import { ClassRepository } from "../repositories/class.repository.js";
+import { createClient } from '@supabase/supabase-js';
+import { env } from '../config/env.js';
 import type {
   GroupEntity,
   GroupMemberEntity,
   ClassEntity,
   ClassMemberEntity,
 } from "../types/index.js";
+
+const supabaseAdmin = createClient(
+  env.supabaseUrl,
+  env.supabaseServiceRoleKey,
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  }
+);
+
 export class ClassService {
   // --- Groups ---
 
@@ -145,13 +159,35 @@ export class ClassService {
   static async getClassMembers(
     classId: string,
     userId: string,
-  ): Promise<ClassMemberEntity[]> {
+  ): Promise<Array<{ id: string; name: string; avatar: string | null; role: string; joinedAt: string }>> {
     // Use the correct method for checking class membership
     const isMember = await ClassRepository.isClassMember(classId, userId);
     if (!isMember) {
       throw new Error("You do not have access to view members of this class.");
     }
-    return ClassRepository.getClassMembers(classId);
+    
+    const members = await ClassRepository.getClassMembers(classId);
+    
+    // Fetch user profiles for each member
+    const membersWithProfiles = await Promise.all(
+      members.map(async (member) => {
+        const { data: profile } = await supabaseAdmin
+          .from('profiles')
+          .select('full_name, avatar_url, email')
+          .eq('id', member.user_id)
+          .maybeSingle();
+        
+        return {
+          id: member.user_id,
+          name: profile?.full_name || profile?.email?.split('@')[0] || 'Anonymous',
+          avatar: profile?.avatar_url || null,
+          role: member.user_id === userId ? 'You' : member.role || 'Classmate',
+          joinedAt: member.joined_at,
+        };
+      })
+    );
+    
+    return membersWithProfiles;
   }
 
   static async getUserClasses(userId: string): Promise<ClassEntity[]> {

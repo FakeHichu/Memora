@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,11 @@ import { supabase } from '@/lib/supabase/client';
  * This screen handles the redirect from Google OAuth
  */
 export default function CallbackScreen() {
+  const { code, error: callbackError, error_description: errorDescription } = useLocalSearchParams<{
+    code?: string;
+    error?: string;
+    error_description?: string;
+  }>();
   const { colors } = useAppTheme();
   const styles = createStyles(colors.background, colors.textPrimary);
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +26,17 @@ export default function CallbackScreen() {
           setError('Authentication service not configured');
           setTimeout(() => router.replace('/(auth)/login'), 2000);
           return;
+        }
+
+        if (callbackError || errorDescription) {
+          setError(errorDescription || callbackError || 'Sign-in was not completed.');
+          setTimeout(() => router.replace('/(auth)/login'), 2500);
+          return;
+        }
+
+        if (typeof code === 'string') {
+          const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+          if (exchangeError) throw exchangeError;
         }
 
         // The session is automatically handled by Supabase
@@ -68,7 +84,7 @@ export default function CallbackScreen() {
     };
 
     handleCallback();
-  }, []);
+  }, [code, callbackError, errorDescription]);
 
   return (
     <SafeAreaView style={styles.container}>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ViewStyle, TextStyle } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import HomeIcon from '@/assets/icons/home.svg';
 import CalendarIcon from '@/assets/icons/calendar.svg';
 import UsersIcon from '@/assets/icons/users.svg';
@@ -58,7 +59,25 @@ export type JamIconName =
   | 'star'
   | 'bookmark'
   | 'tag'
-  | 'map-marker';
+  | 'map-marker'
+  | 'comment'
+  | 'message';
+
+function CommentBubbleIcon(props: IconComponentProps) {
+  const size = props.size || props.width || 24;
+  const color = props.fill || props.color || '#CDD6F4';
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={props.style}>
+      <Path
+        d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 type IconComponentProps = {
   color?: string;
   size?: number;
@@ -98,6 +117,8 @@ const iconMap: Record<JamIconName, React.ComponentType<IconComponentProps>> = {
   bookmark: BookmarkIcon as React.ComponentType<IconComponentProps>,
   tag: TagIcon as React.ComponentType<IconComponentProps>,
   'map-marker': MapMarkerIcon as React.ComponentType<IconComponentProps>,
+  comment: CommentBubbleIcon as React.ComponentType<IconComponentProps>,
+  message: CommentBubbleIcon as React.ComponentType<IconComponentProps>,
 };
 export type IconProps = {
   name: JamIconName;

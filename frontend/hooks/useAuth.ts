@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase/client';
-import { signInWithGoogle as authSignInWithGoogle } from '@/lib/supabase/auth';
+import {
+  signInWithGoogle as authSignInWithGoogle,
+  signUpWithEmail as authSignUpWithEmail,
+} from '@/lib/supabase/auth';
 
 const rememberMeStorageKey = 'memora.remember_me.v1';
 
@@ -58,16 +61,7 @@ export function useAuth() {
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName?: string) => {
-    const supa = supabase!;
-    const { data, error } = await supa.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { display_name: displayName },
-        emailRedirectTo: 'http://localhost'
-      },
-    });
-    return { data, error };
+    return authSignUpWithEmail(email, password, displayName);
   };
 
   const signInWithGoogle = async () => {

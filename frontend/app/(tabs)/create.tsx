@@ -435,7 +435,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     shareButton: {
       width: '100%',
       height: 52,
-      borderRadius: 14,
+      borderRadius: 999,
       backgroundColor: colors.accent,
       alignItems: 'center',
       justifyContent: 'center',

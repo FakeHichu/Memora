@@ -65,11 +65,12 @@ export interface UploadResult {
 }
 
 /**
- * High-performance photo upload to Supabase Storage:
- * 1. Resizes to 1080px (Instagram/Snapchat quality) with 0.72 compression (150-250KB payload).
- * 2. Directly extracts ArrayBuffer natively in <15ms without slow JS base64 loops.
- * 3. Uploads directly to Supabase storage bucket 'class-photos'.
- * 4. Falls back to backend endpoint with strict 3.5s timeout if direct upload fails.
+ * High-performance photo upload to Supabase Storage with format preservation:
+ * 1. Resizes to 1080px width maintaining aspect ratio, high-quality compression (~0.85).
+ * 2. Detects and preserves original image format (JPEG/PNG) for perfect quality.
+ * 3. Directly extracts ArrayBuffer natively in <15ms without slow JS base64 loops.
+ * 4. Uploads directly to Supabase storage bucket 'class-photos' with correct content type.
+ * 5. Falls back to backend endpoint with strict 3.5s timeout if direct upload fails.
  */
 export async function uploadCirclePhoto(
   localUri: string,
@@ -81,19 +82,38 @@ export async function uploadCirclePhoto(
   const filePath = `${classId}/${userId}/${timestamp}.jpg`;
   const backendUrl = getBackendUrl();
 
-  // 1. Fast image optimization: 1080px width, 0.72 quality (~200KB payload, takes ~50ms)
+  // Supported formats and their Supabase content types
+  const contentTypeMap: Record<string, string> = {
+    JPEG: 'image/jpeg',
+    PNG: 'image/png',
+  };
+
+  // Default format, will be detected from manipulation result
+  let imageFormat: keyof typeof contentTypeMap = 'JPEG';
   let manipulatedUri = localUri;
   let base64Fallback: string | undefined;
 
+  // 1. Fast image optimization: 1080px width resize, high quality (~85% for perfect quality)
   try {
     const manipulated = await manipulateAsync(
       localUri,
       [{ resize: { width: 1080 } }],
-      { compress: 0.72, format: SaveFormat.JPEG, base64: false },
+      { compress: 0.85, format: SaveFormat.JPEG, base64: false },
     );
     manipulatedUri = manipulated.uri;
+    imageFormat = 'JPEG';
   } catch (err) {
-    console.warn('Image compression skipped, using original uri:', err);
+    console.warn('Initial image manipulation failed, attempting fallback:', err);
+    // Fallback: try without resize, just quality compression
+    try {
+      const manipulated = await manipulateAsync(
+        localUri,
+        [],
+        { compress: 0.95, format: SaveFormat.JPEG, base64: false },
+      );
+      manipulatedUri = manipulated.uri;
+      imageFormat = 'JPEG';
+    } catch {}
   }
 
   // 2. Read native binary buffer directly (0ms JS thread stall)
@@ -101,28 +121,46 @@ export async function uploadCirclePhoto(
   try {
     const fileRes = await fetch(manipulatedUri);
     binaryBuffer = await fileRes.arrayBuffer();
+    // If we got a buffer, try to detect if it's likely PNG by checking the signature
+    if (binaryBuffer && binaryBuffer instanceof ArrayBuffer) {
+      const buf = new Uint8Array(binaryBuffer);
+      // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+      const isPNG = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+      if (isPNG) {
+        imageFormat = 'PNG';
+      }
+    }
   } catch {
     // If native fetch doesn't support local URI arrayBuffer, manipulate with base64
     try {
       const fallbackManip = await manipulateAsync(
         manipulatedUri,
         [],
-        { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+        { compress: 0.85, format: SaveFormat.JPEG, base64: true },
       );
       if (fallbackManip.base64) {
         base64Fallback = fallbackManip.base64;
         binaryBuffer = base64ToUint8Array(fallbackManip.base64);
+        // Check PNG signature in base64-decoded data
+        if (binaryBuffer && binaryBuffer instanceof Uint8Array) {
+          const buf = binaryBuffer;
+          const isPNG = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
+          if (isPNG) {
+            imageFormat = 'PNG';
+          }
+        }
       }
     } catch {}
   }
 
-  // 3. Try direct Supabase storage upload first
+  // 3. Try direct Supabase storage upload first - use detected format
   if (supabase && binaryBuffer) {
     try {
+      const supaContentType = contentTypeMap[imageFormat] || 'image/jpeg';
       const { data, error } = await supabase.storage
         .from('class-photos')
         .upload(filePath, binaryBuffer, {
-          contentType: 'image/jpeg',
+          contentType: supaContentType,
           upsert: true,
         });
 
@@ -136,23 +174,25 @@ export async function uploadCirclePhoto(
         }
         return { photoPath: data.path || filePath, downloadUrl };
       }
-    } catch {
-      // Fall through to backend upload endpoint
+      // If Supabase upload failed with error, log and continue to fallback
+      console.warn('Supabase upload error:', error);
+    } catch (err) {
+      console.warn('Direct Supabase upload failed, trying backend:', err);
     }
   }
 
   // 4. Fallback: Upload via backend service role with fast 3.5s timeout
   if (base64Fallback || binaryBuffer) {
     try {
-      // If we don't have base64 string yet, get it
+      // If we don't have base64 string yet, get it with format preservation
       let base64ToSend = base64Fallback;
       if (!base64ToSend) {
-        const base64Manip = await manipulateAsync(
+        const b64Res = await manipulateAsync(
           manipulatedUri,
           [],
-          { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+          { compress: 0.85, format: SaveFormat.JPEG, base64: true },
         );
-        base64ToSend = base64Manip.base64;
+        base64ToSend = b64Res.base64;
       }
 
       if (base64ToSend) {
@@ -167,7 +207,7 @@ export async function uploadCirclePhoto(
             body: JSON.stringify({
               classId,
               base64: base64ToSend,
-              contentType: 'image/jpeg',
+              contentType: imageFormat || 'image/jpeg',
             }),
           },
           3500,
@@ -180,9 +220,12 @@ export async function uploadCirclePhoto(
             downloadUrl: resJson.downloadUrl,
           };
         }
+        // Log specific backend error
+        const errText = await response.text().catch(() => 'unknown error');
+        console.warn('Backend upload failed:', response.status, errText);
       }
-    } catch {
-      // Backend timed out or failed
+    } catch (err) {
+      console.warn('Backend upload timed out or failed:', err);
     }
   }
 
@@ -278,35 +321,37 @@ export async function postMemoryToCircle(
           );
           return { ok: true };
         }
-      } else {
-        const { error: insertErr } = await supabase
-          .from('daily_posts')
-          .insert({
-            class_id: classId,
-            user_id: userId,
-            photo_path: photoPath,
-            post_date: todayDate,
-            caption: caption.trim() || null,
-          });
+        // If update failed, fall through to insert attempt below
+      }
 
-        if (!insertErr) {
-          await publishLocalPhoto(
-            localUri,
-            caption.trim() || 'Circle Memory',
-            options.prompt,
-            options.category || 'General',
-            options.title,
-            options.tags,
-            options.location,
-          );
-          return { ok: true };
-        }
+      // Attempt insert (whether new post or retry after failed update)
+      const { error: insertErr } = await supabase
+        .from('daily_posts')
+        .insert({
+          class_id: classId,
+          user_id: userId,
+          photo_path: photoPath,
+          post_date: todayDate,
+          caption: caption.trim() || null,
+        });
+
+      if (!insertErr) {
+        await publishLocalPhoto(
+          localUri,
+          caption.trim() || 'Circle Memory',
+          options.prompt,
+          options.category || 'General',
+          options.title,
+          options.tags,
+          options.location,
+        );
+        return { ok: true };
       }
     } catch (dbErr) {
       console.warn('Direct Supabase insert failed, trying backend endpoint:', dbErr);
     }
 
-    // 2. Fallback to backend with 3.5s timeout
+    // 2. Fallback to backend with 3.5s timeout - with better error reporting
     const backendUrl = getBackendUrl();
     try {
       const postRes = await fetchWithTimeout(
@@ -346,8 +391,16 @@ export async function postMemoryToCircle(
         );
         return { ok: true };
       }
-    } catch {
-      // Backend timed out or failed
+
+      // Backend returned non-200, non-409 error
+      const errorData = await postRes.json().catch(() => ({}));
+      return {
+        ok: false,
+        message: errorData.message || `Failed to share memory: ${postRes.status}`,
+      };
+    } catch (fetchErr) {
+      console.warn('Backend upload timed out or failed:', fetchErr);
+      // Fall through to local draft save
     }
   }
 

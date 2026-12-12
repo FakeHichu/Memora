@@ -19,7 +19,9 @@ export async function signUpWithEmail(email: string, password: string, displayNa
     password,
     options: {
       data: { display_name: displayName },
-      emailRedirectTo: 'http://localhost'
+      emailRedirectTo: Platform.OS === 'web'
+        ? `${window.location.origin}/callback`
+        : makeRedirectUri({ scheme: 'memora', path: 'callback' }),
     },
   });
   return { data, error };
@@ -40,7 +42,7 @@ export async function signInWithGoogle() {
     // Create the redirect URI
     const redirectTo = makeRedirectUri({
       scheme: 'memora',
-      path: 'auth/callback',
+      path: 'callback',
     });
 
     console.log('OAuth redirect URI:', redirectTo);
@@ -50,7 +52,7 @@ export async function signInWithGoogle() {
       provider: 'google',
       options: {
         redirectTo,
-        skipBrowserRedirect: false,
+        skipBrowserRedirect: true,
       },
     });
 
@@ -82,24 +84,26 @@ export async function signInWithGoogle() {
     }
 
     if (result.type === 'success' && result.url) {
-      // Extract the URL parameters
-      const url = new URL(result.url);
-      const access_token = url.searchParams.get('access_token');
-      const refresh_token = url.searchParams.get('refresh_token');
+      const callbackUrl = new URL(result.url);
+      const callbackError = callbackUrl.searchParams.get('error_description') || callbackUrl.searchParams.get('error');
+      if (callbackError) return { data: null, error: new Error(callbackError) };
 
-      if (access_token && refresh_token) {
-        // Set the session using the tokens
+      const code = callbackUrl.searchParams.get('code');
+      if (code) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
+        return { data: sessionData, error: sessionError };
+      }
+
+      // Support Supabase implicit flow redirects as well as PKCE callbacks.
+      const params = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
+      const accessToken = params.get('access_token') || callbackUrl.searchParams.get('access_token');
+      const refreshToken = params.get('refresh_token') || callbackUrl.searchParams.get('refresh_token');
+      if (accessToken && refreshToken) {
         const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
-          access_token,
-          refresh_token,
+          access_token: accessToken,
+          refresh_token: refreshToken,
         });
-
-        if (sessionError) {
-          console.error('Session set error:', sessionError);
-          return { data: null, error: sessionError };
-        }
-
-        return { data: sessionData, error: null };
+        return { data: sessionData, error: sessionError };
       }
     }
 

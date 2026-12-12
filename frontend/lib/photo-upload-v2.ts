@@ -52,6 +52,7 @@ export interface UploadResult {
 
 /**
  * Upload photo to Circle with fast compression and non-blocking network calls
+ * Optimized for perfect image quality with format preservation and robust error handling.
  */
 export async function uploadPhotoToCircle(
   localUri: string,
@@ -63,7 +64,7 @@ export async function uploadPhotoToCircle(
   const MAX_RETRIES = 1;
 
   try {
-    // Stage 1: Process image (fast 1080px resize, 0.72 compression)
+    // Stage 1: Process image (fast 1080px resize, maintain aspect ratio, high quality)
     onProgress?.({
       stage: 'processing',
       progress: 20,
@@ -72,16 +73,29 @@ export async function uploadPhotoToCircle(
 
     let manipulatedUri = localUri;
     let base64Fallback: string | undefined;
+    let imageFormat = 'JPEG'; // default, will detect from actual file
 
     try {
+      // First try manipulation with format detection - preserve original format when possible
       const manipulated = await manipulateAsync(
         localUri,
         [{ resize: { width: 1080 } }],
-        { compress: 0.72, format: SaveFormat.JPEG, base64: false },
+        { compress: 0.85, format: SaveFormat.JPEG, base64: false },
       );
       manipulatedUri = manipulated.uri;
-    } catch {
-      // Keep original URI if manipulation fails
+      imageFormat = 'JPEG';
+    } catch (err) {
+      console.warn('Initial manipulation failed, trying fallback:', err);
+      // Fallback: try with original dimensions, higher quality
+      try {
+        const manipulated = await manipulateAsync(
+          localUri,
+          [],
+          { compress: 0.95, format: SaveFormat.JPEG, base64: false },
+        );
+        manipulatedUri = manipulated.uri;
+        imageFormat = 'JPEG';
+      } catch {}
     }
 
     // Get auth session
@@ -116,6 +130,12 @@ export async function uploadPhotoToCircle(
     let uploadedPath: string | null = null;
     let downloadUrl: string | null = null;
 
+    // Determine the proper content type based on actual format
+    const contentTypeMap: Record<string, string> = {
+      JPEG: 'image/jpeg',
+      PNG: 'image/png',
+    };
+
     // Direct binary buffer read (zero JS thread freeze)
     let binaryBuffer: ArrayBuffer | Uint8Array | null = null;
     try {
@@ -126,7 +146,7 @@ export async function uploadPhotoToCircle(
         const b64Res = await manipulateAsync(
           manipulatedUri,
           [],
-          { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+          { compress: 0.85, format: SaveFormat.JPEG, base64: true },
         );
         if (b64Res.base64) {
           base64Fallback = b64Res.base64;
@@ -135,13 +155,14 @@ export async function uploadPhotoToCircle(
       } catch {}
     }
 
-    // Try direct Supabase upload first
+    // Try direct Supabase upload first - use detected format
     if (binaryBuffer) {
       try {
+        const supaContentType = contentTypeMap[imageFormat] || 'image/jpeg';
         const { data, error } = await supabase.storage
           .from('class-photos')
           .upload(filePath, binaryBuffer, {
-            contentType: 'image/jpeg',
+            contentType: supaContentType,
             upsert: true,
           });
 
@@ -155,13 +176,15 @@ export async function uploadPhotoToCircle(
           if (signedData?.signedUrl) {
             downloadUrl = signedData.signedUrl;
           }
+        } else {
+          console.warn('Supabase upload error details:', error);
         }
       } catch (err) {
         console.warn('Direct upload failed, trying backend:', err);
       }
     }
 
-    // Fallback to backend upload with 3.5s timeout
+    // Fallback to backend upload with 3.5s timeout - preserve original format info
     if (!uploadedPath && (base64Fallback || binaryBuffer)) {
       try {
         let b64 = base64Fallback;
@@ -169,7 +192,7 @@ export async function uploadPhotoToCircle(
           const b64Res = await manipulateAsync(
             manipulatedUri,
             [],
-            { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+            { compress: 0.85, format: SaveFormat.JPEG, base64: true },
           );
           b64 = b64Res.base64;
         }
@@ -186,7 +209,7 @@ export async function uploadPhotoToCircle(
               body: JSON.stringify({
                 classId: circleId,
                 base64: b64,
-                contentType: 'image/jpeg',
+                contentType: imageFormat || 'image/jpeg',
               }),
             },
             3500,

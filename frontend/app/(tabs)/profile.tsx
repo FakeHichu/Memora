@@ -16,6 +16,12 @@ import { Avatar } from '@/components/ui/Avatar';
 import { useUnifiedCircle } from '@/contexts/CircleContext';
 import { IconButton } from '@/components/ui/IconButton';
 
+const DEFAULT_PROFILE_PHOTOS = [
+  { id: 'p1', uri: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=600&auto=format&fit=crop', caption: 'Campus Quad' },
+  { id: 'p2', uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=600&auto=format&fit=crop', caption: 'Classroom vibes' },
+  { id: 'p3', uri: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600&auto=format&fit=crop', caption: 'Study group' },
+];
+
 export default function ProfileScreen() {
   const { colors, mode } = useAppTheme();
   const styles = createStyles(colors);
@@ -168,9 +174,9 @@ export default function ProfileScreen() {
 
         <View style={styles.memoryGridSection}>
           <Text style={styles.gridTitle}>Memories</Text>
-          {profilePosts.length ? (
+          {profilePosts.length || DEFAULT_PROFILE_PHOTOS.length ? (
             <View style={styles.memoryGrid}>
-              {profilePosts.slice(0, 18).map((post) => (
+              {(profilePosts.length ? profilePosts : (DEFAULT_PROFILE_PHOTOS as any)).slice(0, 18).map((post: any) => (
                 <Pressable
                   key={post.id}
                   style={styles.memoryTile}
@@ -285,12 +291,13 @@ function createStyles(colors: ThemeColors) {
     },
     editProfileBtn: {
       alignSelf: 'stretch',
-      paddingVertical: spacing.sm,
+      paddingVertical: 10,
       alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderRadius: radius.md,
-      borderWidth: borders.thin,
+      backgroundColor: colors.surface1,
+      borderRadius: 999,
+      borderWidth: 1,
       borderColor: colors.borderSoft,
+      marginTop: 4,
     },
     editProfileBtnText: {
       ...typography.sans.callout,
