@@ -10,6 +10,14 @@
     "plugins": [
       "expo-router",
       [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#0B0813",
@@ -76,7 +84,7 @@
     "extra": {
       "supabaseUrl": "https://rynpdrprbesctvwcrjii.supabase.co",
       "supabaseAnonKey": "sb_publishable_2MQ-po4yVwoVxEOu4GYYpw_zG_uvEYD",
-      "backendUrl": "http://localhost:4000",
+      "backendUrl": "",
       "appName": "Memora",
       "router": {},
       "eas": {
