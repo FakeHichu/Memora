@@ -92,23 +92,69 @@ export default function EditProfileScreen() {
 
     setIsSaving(true);
     try {
-      if (supabase && session?.user?.id) {
-        await supabase
+      if (!supabase || !session?.user?.id) {
+        showToast({ message: 'Please sign in to update your profile.', variant: 'error' });
+        return;
+      }
+
+      // Check if profile exists
+      const { data: existingProfile } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', session.user.id)
+        .maybeSingle();
+
+      const profileData = {
+        id: session.user.id,
+        display_name: name.trim(),
+        username: username.trim().toLowerCase(),
+        avatar_path: avatarUri,
+        updated_at: new Date().toISOString(),
+      };
+
+      let error;
+
+      if (existingProfile) {
+        // Profile exists, update it
+        const result = await supabase
           .from('profiles')
-          .upsert({
-            id: session.user.id,
+          .update({
             display_name: name.trim(),
             username: username.trim().toLowerCase(),
-            bio: bio.trim(),
             avatar_path: avatarUri,
             updated_at: new Date().toISOString(),
+          })
+          .eq('id', session.user.id);
+        error = result.error;
+      } else {
+        // Profile doesn't exist, create it
+        const result = await supabase
+          .from('profiles')
+          .insert({
+            ...profileData,
+            created_at: new Date().toISOString(),
           });
+        error = result.error;
       }
+
+      if (error) {
+        throw error;
+      }
+
       showToast({ message: 'Profile updated successfully!', variant: 'success' });
-      router.back();
-    } catch {
-      showToast({ message: 'Saved changes locally.', variant: 'success' });
-      router.back();
+
+      // Wait a moment for the database to update
+      setTimeout(() => {
+        router.back();
+      }, 300);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const message =
+        code === '42501'
+          ? 'Profile permission denied (RLS policy missing). Apply migration 008 in Supabase.'
+          : 'Failed to update profile. Please try again.';
+      console.error('Profile update error:', err);
+      showToast({ message, variant: 'error' });
     } finally {
       setIsSaving(false);
     }
@@ -173,17 +219,17 @@ export default function EditProfileScreen() {
               />
             </View>
 
-            {/* Bio */}
+            {/* Username */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>Bio</Text>
+              <Text style={styles.fieldLabel}>Username</Text>
               <TextInput
-                value={bio}
-                onChangeText={setBio}
-                placeholder="Add a bio..."
+                value={username}
+                onChangeText={(text) => setUsername(text.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                placeholder="username"
                 placeholderTextColor={colors.textMuted}
-                style={[styles.textInput, styles.bioInput]}
-                multiline
-                maxLength={160}
+                style={styles.textInput}
+                autoCapitalize="none"
+                autoCorrect={false}
               />
             </View>
           </View>

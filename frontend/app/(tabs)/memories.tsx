@@ -1,8 +1,9 @@
-import { router } from 'expo-router';
-import React, { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +15,8 @@ import { useAppTheme } from '@/providers/ThemeProvider';
 import { Avatar } from '@/components/ui/Avatar';
 import { Icon } from '@/components/ui/Icons';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { supabase } from '@/lib/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
 
 type NotificationType = 'photo' | 'comment' | 'reaction' | 'mention';
 
@@ -30,50 +33,44 @@ type NotificationItem = {
   postId?: string;
 };
 
-const SAMPLE_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif-1',
-    type: 'photo',
-    actorName: 'Sarah',
-    actionText: 'shared a new photo',
-    photoThumbnail: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=200&auto=format&fit=crop',
-    timestamp: '2m ago',
-    isUnread: true,
-  },
-  {
-    id: 'notif-2',
-    type: 'comment',
-    actorName: 'Alex',
-    actionText: 'commented',
-    previewText: '"This is amazing!"',
-    timestamp: '5m ago',
-    isUnread: true,
-  },
-  {
-    id: 'notif-3',
-    type: 'reaction',
-    actorName: 'Priya',
-    actionText: 'reacted ❤️',
-    timestamp: '10m ago',
-    isUnread: false,
-  },
-  {
-    id: 'notif-4',
-    type: 'mention',
-    actorName: 'You',
-    actionText: 'were mentioned in a post',
-    timestamp: '12m ago',
-    isUnread: false,
-  },
-];
-
 export default function NotificationsScreen() {
   const { colors, mode } = useAppTheme();
   const isDark = mode === 'dark';
   const styles = createStyles(colors, isDark);
+  const { session } = useAuth();
 
   const [activeFilter, setActiveFilter] = useState<'All' | 'Mentions' | 'Activity'>('All');
-  const [notifications, setNotifications] = useState<NotificationItem[]>(SAMPLE_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    if (!supabase || !session?.user?.id) {
+      setNotifications([]);
+      return;
+    }
+
+    try {
+      // For now, notifications will be empty until we implement the backend
+      // This removes fake data and shows the empty state
+      setNotifications([]);
+    } catch (err) {
+      console.error('Failed to load notifications:', err);
+      setNotifications([]);
+    }
+  }, [session]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadNotifications();
+    }, [loadNotifications])
+  );
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await loadNotifications();
+    setIsRefreshing(false);
+  };
 
   const filteredNotifications = notifications.filter((item) => {
     if (activeFilter === 'Mentions') return item.type === 'mention';
@@ -128,11 +125,18 @@ export default function NotificationsScreen() {
       <ScrollView
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.accent}
+          />
+        }
       >
         {filteredNotifications.length === 0 ? (
           <EmptyState
             title="No Notifications Yet"
-            message="When classmates interact with your memories, you'll see it here."
+            message="When classmates interact with your memories, you'll see it here. Pull to refresh!"
             variant="bell"
             style={{ marginTop: 60 }}
           />
