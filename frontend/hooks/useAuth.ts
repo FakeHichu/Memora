@@ -21,26 +21,34 @@ export function useAuth() {
 
     let isActive = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!isActive) return;
-      setSession(data.session);
-      setIsLoading(false);
-    });
+    // Check remember me preference and handle session accordingly
+    const initializeAuth = async () => {
+      const storedRememberMe = await AsyncStorage.getItem(rememberMeStorageKey);
+      const shouldRemember = storedRememberMe !== 'false'; // Default to true
+      
+      setRememberMe(shouldRemember);
+      
+      // If user didn't want to be remembered, clear the session
+      if (!shouldRemember) {
+        await supabase.auth.signOut();
+        setSession(null);
+        setIsLoading(false);
+        return;
+      }
+
+      // Otherwise load the session normally
+      supabase.auth.getSession().then(({ data }) => {
+        if (!isActive) return;
+        setSession(data.session);
+        setIsLoading(false);
+      });
+    };
+
+    initializeAuth();
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!isActive) return;
       setSession(nextSession);
-    });
-
-    AsyncStorage.getItem(rememberMeStorageKey).then((storedValue) => {
-      if (!isActive) return;
-      if (storedValue === 'true') {
-        setRememberMe(true);
-      } else if (storedValue === 'false') {
-        setRememberMe(false);
-      } else {
-        setRememberMe(true);
-      }
     });
 
     return () => {
@@ -57,6 +65,12 @@ export function useAuth() {
   const signInWithEmail = async (email: string, password: string) => {
     const supa = supabase!;
     const { data, error } = await supa.auth.signInWithPassword({ email, password });
+    
+    // Store remember me preference after successful login
+    if (!error && data.session) {
+      await AsyncStorage.setItem(rememberMeStorageKey, rememberMe.toString());
+    }
+    
     return { data, error };
   };
 
@@ -72,6 +86,12 @@ export function useAuth() {
     const supa = supabase!;
     const { error } = await supa.auth.signOut();
     setSession(null);
+    
+    // Clear remember me preference on sign out
+    if (!rememberMe) {
+      await AsyncStorage.removeItem(rememberMeStorageKey);
+    }
+    
     return { error };
   };
 

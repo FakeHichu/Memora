@@ -130,7 +130,7 @@ export default function CircleScreen() {
                 Authorization: `Bearer ${sessionData.session.access_token}`,
               },
             },
-            2500,
+            5000, // Increased timeout to 5s
           );
           if (response.ok) {
             const feedData = await response.json();
@@ -149,11 +149,18 @@ export default function CircleScreen() {
             setSharedPosts(serverPosts);
             setIsLoading(false);
             return;
+          } else {
+            console.warn('Circle feed load failed with status:', response.status);
           }
         }
       }
     } catch (err) {
-      console.error('Failed to load feed:', err);
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+        console.warn('Circle feed request timed out - backend may be slow or unreachable');
+      } else {
+        console.error('Failed to load feed:', err);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -175,15 +182,22 @@ export default function CircleScreen() {
             Authorization: `Bearer ${sessionData.session.access_token}`,
           },
         },
-        2500,
+        5000, // Increased timeout to 5s
       );
 
       if (response.ok) {
         const data = await response.json();
         setCircleMembers(data.members || []);
+      } else {
+        console.warn('Members load failed with status:', response.status);
       }
     } catch (err) {
-      console.error('Failed to load members:', err);
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+        console.warn('Members request timed out - backend may be slow or unreachable');
+      } else {
+        console.error('Failed to load members:', err);
+      }
     } finally {
       setIsLoadingMembers(false);
     }

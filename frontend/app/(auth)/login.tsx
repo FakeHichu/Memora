@@ -22,7 +22,7 @@ import { SocialAuthButtons } from '@/components/ui/SocialAuthButtons';
 export default function LoginScreen() {
   const { colors, mode } = useAppTheme();
   const styles = createStyles(colors, mode);
-  const { signInWithEmail, signInWithGoogle } = useAuth();
+  const { signInWithEmail, signInWithGoogle, rememberMe, setRememberMe } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -296,6 +296,22 @@ export default function LoginScreen() {
                   {passwordError ? <Text style={styles.fieldError}>{passwordError}</Text> : null}
                 </View>
 
+                {/* Remember Me Checkbox */}
+                <Pressable
+                  onPress={() => setRememberMe(!rememberMe)}
+                  disabled={isSubmitting || isGoogleLoading}
+                  style={styles.rememberMeRow}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: rememberMe }}
+                >
+                  <View style={[styles.rememberMeBox, rememberMe && styles.rememberMeBoxChecked]}>
+                    {rememberMe && (
+                      <Icon name="heart" size={12} color={colors.crust} />
+                    )}
+                  </View>
+                  <Text style={styles.rememberMeText}>Remember me</Text>
+                </Pressable>
+
                 {errorMessage ? (
                   <View style={styles.errorContainer}>
                     <Text style={styles.errorMessage}>{errorMessage}</Text>
@@ -549,6 +565,31 @@ function createStyles(colors: ThemeColors, mode: 'dark' | 'light') {
       color: colors.error,
       marginLeft: 12,
     },
+    rememberMeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 4,
+    },
+    rememberMeBox: {
+      width: 20,
+      height: 20,
+      borderWidth: 1.5,
+      borderRadius: 6,
+      borderColor: colors.border,
+      backgroundColor: isDark ? colors.surface1 : colors.background,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    rememberMeBoxChecked: {
+      backgroundColor: colors.accent,
+      borderColor: colors.accent,
+    },
+    rememberMeText: {
+      fontSize: 14,
+      color: colors.textSecondary,
+      fontWeight: '500',
+    },
     errorContainer: {
       backgroundColor: colors.errorSoft,
       borderWidth: 1,
@@ -561,16 +602,6 @@ function createStyles(colors: ThemeColors, mode: 'dark' | 'light') {
       color: colors.error,
       textAlign: 'center',
       lineHeight: 18,
-    },
-    rememberMeBox: {
-      width: 20,
-      height: 20,
-      borderWidth: 1,
-      borderRadius: 4,
-      borderColor: colors.borderSoft,
-      backgroundColor: 'transparent',
-      justifyContent: 'center',
-      alignItems: 'center',
     },
     offlineFallbackBtn: {
       marginTop: 10,
@@ -596,17 +627,6 @@ function createStyles(colors: ThemeColors, mode: 'dark' | 'light') {
       fontSize: 13.5,
       fontWeight: '600',
       color: colors.accent,
-    },
-    rememberMeBoxChecked: {
-      backgroundColor: colors.accent,
-    },
-    rememberMeIconText: {
-      color: colors.accent,
-      fontSize: 18,
-    },
-    rememberMeText: {
-      fontSize: 13,
-      color: colors.textSecondary,
     },
     primaryButton: {
       backgroundColor: colors.accent,

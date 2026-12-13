@@ -83,28 +83,57 @@ export async function signInWithGoogle() {
       };
     }
 
+    if (result.type === 'dismiss') {
+      return { 
+        data: null, 
+        error: new Error('OAuth dismissed by user') 
+      };
+    }
+
     if (result.type === 'success' && result.url) {
       const callbackUrl = new URL(result.url);
       const callbackError = callbackUrl.searchParams.get('error_description') || callbackUrl.searchParams.get('error');
-      if (callbackError) return { data: null, error: new Error(callbackError) };
-
-      const code = callbackUrl.searchParams.get('code');
-      if (code) {
-        const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
-        return { data: sessionData, error: sessionError };
+      if (callbackError) {
+        console.error('OAuth callback error:', callbackError);
+        return { data: null, error: new Error(callbackError) };
       }
 
-      // Support Supabase implicit flow redirects as well as PKCE callbacks.
+      // Try PKCE code exchange first
+      const code = callbackUrl.searchParams.get('code');
+      if (code) {
+        console.log('Exchanging PKCE code for session');
+        const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
+        if (sessionError) {
+          console.error('Code exchange error:', sessionError);
+          return { data: null, error: sessionError };
+        }
+        console.log('Session obtained via PKCE');
+        return { data: sessionData, error: null };
+      }
+
+      // Fallback: Support Supabase implicit flow redirects as well as PKCE callbacks.
       const params = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
       const accessToken = params.get('access_token') || callbackUrl.searchParams.get('access_token');
       const refreshToken = params.get('refresh_token') || callbackUrl.searchParams.get('refresh_token');
       if (accessToken && refreshToken) {
+        console.log('Setting session from implicit flow tokens');
         const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
           access_token: accessToken,
           refresh_token: refreshToken,
         });
-        return { data: sessionData, error: sessionError };
+        if (sessionError) {
+          console.error('Set session error:', sessionError);
+          return { data: null, error: sessionError };
+        }
+        console.log('Session set successfully');
+        return { data: sessionData, error: null };
       }
+
+      console.error('No valid auth tokens found in callback URL');
+      return { 
+        data: null, 
+        error: new Error('No authentication tokens found in callback') 
+      };
     }
 
     return { 

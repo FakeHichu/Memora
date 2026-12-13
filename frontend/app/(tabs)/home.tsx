@@ -50,7 +50,7 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
     const response = await fetchWithTimeout(
       `${backendUrl}/api/classes/${circleId}/feed`,
       { headers: { Authorization: `Bearer ${token}` } },
-      2500,
+      5000, // Increased timeout to 5s
     );
     if (response.ok) {
       const data = await response.json();
@@ -66,9 +66,16 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
         userReaction: p.userReaction ?? null,
         commentCount: Array.isArray(p.comments) ? p.comments.length : (p.comment_count ?? 0),
       }));
+    } else {
+      console.warn('Feed load failed with status:', response.status);
     }
   } catch (err) {
-    console.error('Failed to load circle feed:', err);
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+      console.warn('Feed request timed out - backend may be slow or unreachable');
+    } else {
+      console.error('Failed to load circle feed:', err);
+    }
   }
 
   return [];
