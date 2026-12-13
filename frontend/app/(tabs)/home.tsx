@@ -56,7 +56,7 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
       const data = await response.json();
       return (data.posts || []).map((p: any): LocalPhotoPost => ({
         id: p.id,
-        uri: p.photoUrl || p.photo_path || '',
+        uri: p.photoUrl || '',
         caption: p.caption || '',
         authorName: p.authorName || 'Classmate',
         authorAvatar: p.authorAvatar || null,
@@ -80,31 +80,6 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
 
   return [];
 }
-
-const DEFAULT_FEED_POSTS: LocalPhotoPost[] = [
-  {
-    id: 'sarah-memory-1',
-    uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&auto=format&fit=crop',
-    caption: 'Classroom vibes during the afternoon review session!',
-    authorName: 'Sarah',
-    authorAvatar: null,
-    category: 'General',
-    createdAt: new Date().toISOString(),
-    reactions: { heart: 124 },
-    commentCount: 12,
-  },
-  {
-    id: 'alex-memory-2',
-    uri: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=800&auto=format&fit=crop',
-    caption: 'Golden hour study session on the quad with everyone',
-    authorName: 'Alex',
-    authorAvatar: null,
-    category: 'General',
-    createdAt: new Date(Date.now() - 7200000).toISOString(),
-    reactions: { heart: 89 },
-    commentCount: 8,
-  },
-];
 
 export default function HomeScreen() {
   const { colors, mode } = useAppTheme();
@@ -161,20 +136,25 @@ export default function HomeScreen() {
     setIsRefreshing(false);
   };
 
-  // Fallback to default posts from reference image if empty
-  const displayPosts = circlePosts.length > 0 ? circlePosts : DEFAULT_FEED_POSTS;
+  const displayPosts = circlePosts;
   const recentPreviews = displayPosts.slice(0, 5);
 
   const handleToggleLike = async (postId: string) => {
     const current = !!likedPosts[postId];
     setLikedPosts((prev) => ({ ...prev, [postId]: !current }));
 
-    if (!supabase) return;
+    if (!supabase) {
+      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+      return;
+    }
     try {
       const { data: sess } = await supabase.auth.getSession();
-      if (!sess?.session) return;
+      if (!sess?.session) {
+        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+        return;
+      }
       const backendUrl = getBackendUrl();
-      await fetchWithTimeout(
+      const res = await fetchWithTimeout(
         `${backendUrl}/api/posts/${postId}/reactions`,
         {
           method: 'POST',
@@ -184,10 +164,13 @@ export default function HomeScreen() {
           },
           body: JSON.stringify({ reactionType: 'heart' }),
         },
-        2500,
+        4000,
       );
+      if (!res.ok) {
+        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+      }
     } catch {
-      // silent
+      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
     }
   };
 
@@ -360,7 +343,7 @@ export default function HomeScreen() {
                 const isLiked = !!likedPosts[post.id];
                 const baseLikes = Object.values(post.reactions || {}).reduce(
                   (sum, v) => sum + (v as number),
-                  124
+                  0
                 );
                 const countLikes = isLiked ? baseLikes + 1 : baseLikes;
 
@@ -446,7 +429,7 @@ export default function HomeScreen() {
                             color={colors.textSecondary}
                           />
                           <Text style={styles.actionCount}>
-                            {post.commentCount || 12}
+                            {post.commentCount ?? 0}
                           </Text>
                         </Pressable>
                       </View>

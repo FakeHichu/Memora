@@ -33,27 +33,18 @@ import type { LocalPhotoPost } from '@/lib/photo-draft';
 type CircleViewMode = 'list' | 'details';
 type CircleTab = 'Memories' | 'Members' | 'Events';
 
-const DEFAULT_MEMBERS = [
-  { id: 'm1', name: 'Sarah', avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop', role: 'Admin' },
-  { id: 'm2', name: 'Alex', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop', role: 'Member' },
-  { id: 'm3', name: 'Marcus', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop', role: 'Member' },
-  { id: 'm4', name: 'Priya', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop', role: 'Member' },
-  { id: 'm5', name: 'Elena', avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&auto=format&fit=crop', role: 'Member' },
-];
-
-const DEFAULT_CIRCLE_POSTS: LocalPhotoPost[] = [
-  {
-    id: 'sarah-circle-memory',
-    uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&auto=format&fit=crop',
-    caption: 'Classroom vibes 💜',
-    authorName: 'Sarah',
-    authorAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop',
-    category: 'General',
-    createdAt: new Date().toISOString(),
-    reactions: { heart: 124 },
-    commentCount: 12,
-  },
-];
+function getTimeAgo(dateStr?: string): string {
+  if (!dateStr) return '';
+  try {
+    const diffMs = Date.now() - new Date(dateStr).getTime();
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    if (diffHours < 1) return 'Just now';
+    if (diffHours < 24) return `${diffHours}h ago`;
+    return `${Math.floor(diffHours / 24)}d ago`;
+  } catch {
+    return '';
+  }
+}
 
 export default function CircleScreen() {
   const { colors, mode } = useAppTheme();
@@ -95,27 +86,6 @@ export default function CircleScreen() {
     description: 'Class circle for ' + activeClass.name,
   } : null);
 
-  if (!currentCircle) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.emptyState}>
-          <Icon name="users" size={48} color={colors.textMuted} />
-          <Text style={styles.emptyStateTitle}>No Active Circle</Text>
-          <Text style={styles.emptyStateText}>
-            Create or join a circle to start sharing memories.
-          </Text>
-          <Pressable
-            style={styles.createCircleBtn}
-            onPress={() => router.push('/(onboarding)/create-class')}
-            accessibilityRole="button"
-          >
-            <Text style={styles.createCircleBtnText}>Create Circle</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   const loadFeed = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -136,7 +106,7 @@ export default function CircleScreen() {
             const feedData = await response.json();
             const serverPosts = (feedData.posts || []).map((p: any) => ({
               id: p.id,
-              uri: p.photoUrl || p.photo_path,
+              uri: p.photoUrl || '',
               caption: p.caption || '',
               authorName: p.authorName || 'Classmate',
               authorAvatar: p.authorAvatar || null,
@@ -235,10 +205,21 @@ export default function CircleScreen() {
   };
 
   const handleUploadSubmit = async () => {
-    if (!selectedPhotoUri) return;
+    if (!selectedPhotoUri || !currentCircle?.id) return;
     setIsUploading(true);
     try {
-      await postMemoryToCircle(currentCircle.id, selectedPhotoUri, uploadCaption.trim());
+      const result = await postMemoryToCircle(
+        currentCircle.id,
+        selectedPhotoUri,
+        uploadCaption.trim(),
+      );
+      if (!result.ok) {
+        showToast({
+          message: result.message || 'Upload failed. Please try again.',
+          variant: 'error',
+        });
+        return;
+      }
       showToast({ message: 'Memory shared with circle!', variant: 'success' });
       setUploadModalVisible(false);
       setSelectedPhotoUri(null);
@@ -308,7 +289,7 @@ export default function CircleScreen() {
           <View style={styles.circlesList}>
             {filteredCircles.length > 0 ? (
               filteredCircles.map((circle) => {
-                const isSelected = circle.id === currentCircle.id;
+                const isSelected = circle.id === currentCircle?.id;
                 return (
                   <Pressable
                     key={circle.id}
@@ -363,11 +344,32 @@ export default function CircleScreen() {
     );
   }
 
+  if (!currentCircle) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.emptyState}>
+          <Icon name="users" size={48} color={colors.textMuted} />
+          <Text style={styles.emptyStateTitle}>No Active Circle</Text>
+          <Text style={styles.emptyStateText}>
+            Create or join a circle to start sharing memories.
+          </Text>
+          <Pressable
+            style={styles.createCircleBtn}
+            onPress={() => router.push('/(onboarding)/create-class')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.createCircleBtnText}>Create Circle</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // ==========================================
   // VIEW 2: CIRCLE DETAILS SCREEN (Screen 8)
   // ==========================================
-  const displayPosts = sharedPosts.length > 0 ? sharedPosts : DEFAULT_CIRCLE_POSTS;
-  const displayMembers = circleMembers.length > 0 ? circleMembers : DEFAULT_MEMBERS;
+  const displayPosts = sharedPosts;
+  const displayMembers = circleMembers;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -384,15 +386,15 @@ export default function CircleScreen() {
       >
         {/* Cover Photo Header with < and ... actions */}
         <View style={styles.coverContainer}>
-          <Image
-            source={{
-              uri:
-                sharedPosts[0]?.uri ||
-                'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=1200&auto=format&fit=crop',
-            }}
-            style={styles.coverImage}
-            resizeMode="cover"
-          />
+          {sharedPosts[0]?.uri ? (
+            <Image
+              source={{ uri: sharedPosts[0].uri }}
+              style={styles.coverImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={[styles.coverImage, { backgroundColor: colors.surface }]} />
+          )}
           <View style={styles.coverOverlay} />
 
           {/* Header navigation over cover photo matching Screen 8 */}
@@ -442,20 +444,20 @@ export default function CircleScreen() {
                   <Avatar name={member.name} size={32} ring photoUri={member.avatar || undefined} />
                 </View>
               ))}
-              <View
-                style={[
-                  styles.stackedAvatarWrap,
-                  styles.overflowAvatarWrap,
-                  { marginLeft: -10, zIndex: 4 },
-                ]}
-              >
-                <Text style={styles.overflowText}>
-                  +{displayMembers.length > 5 ? displayMembers.length - 5 : 18}
-                </Text>
-              </View>
+              {displayMembers.length > 5 && (
+                <View
+                  style={[
+                    styles.stackedAvatarWrap,
+                    styles.overflowAvatarWrap,
+                    { marginLeft: -10, zIndex: 4 },
+                  ]}
+                >
+                  <Text style={styles.overflowText}>+{displayMembers.length - 5}</Text>
+                </View>
+              )}
             </View>
             <Text style={styles.detailsMembersCount}>
-              {currentCircle.memberCount || 24} members
+              {currentCircle.memberCount || circleMembers.length} members
             </Text>
           </View>
 
@@ -504,15 +506,20 @@ export default function CircleScreen() {
           <View style={styles.memoriesFeedSection}>
             {isLoading ? (
               <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+            ) : displayPosts.length === 0 ? (
+              <View style={styles.emptyFeed}>
+                <Icon name="camera" size={32} color={colors.textMuted} />
+                <Text style={styles.emptyFeedText}>No memories shared in this circle yet.</Text>
+              </View>
             ) : (
               displayPosts.map((post) => (
                 <View key={post.id} style={styles.feedCard}>
                   {/* Author Row */}
                   <View style={styles.feedAuthorRow}>
-                    <Avatar name={post.authorName || 'Sarah'} size={38} ring photoUri={post.authorAvatar || undefined} />
+                    <Avatar name={post.authorName || 'Classmate'} size={38} ring photoUri={post.authorAvatar || undefined} />
                     <View style={styles.feedAuthorInfo}>
-                      <Text style={styles.feedAuthorName}>{post.authorName || 'Sarah'}</Text>
-                      <Text style={styles.feedTimestamp}>2h ago</Text>
+                      <Text style={styles.feedAuthorName}>{post.authorName || 'Classmate'}</Text>
+                      <Text style={styles.feedTimestamp}>{getTimeAgo(post.createdAt)}</Text>
                     </View>
                     <Text style={styles.optionsDot}>⋯</Text>
                   </View>
@@ -549,7 +556,7 @@ export default function CircleScreen() {
                           likedPosts[post.id] && { color: colors.accent, fontWeight: '700' },
                         ]}
                       >
-                        {likedPosts[post.id] ? 125 : 124}
+                        {Object.values(post.reactions || {}).reduce((sum, v) => sum + (v as number), 0) + (likedPosts[post.id] ? 1 : 0)}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -558,7 +565,7 @@ export default function CircleScreen() {
                       hitSlop={8}
                     >
                       <Icon name="comment" size={18} color={colors.textSecondary} />
-                      <Text style={styles.feedActionCount}>{post.commentCount || 12}</Text>
+                      <Text style={styles.feedActionCount}>{post.commentCount ?? 0}</Text>
                     </Pressable>
                     <View style={{ flex: 1 }} />
                     <Icon name="bookmark" size={18} color={colors.textSecondary} />

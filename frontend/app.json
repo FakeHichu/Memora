@@ -57,11 +57,10 @@
       "intentFilters": [
         {
           "action": "VIEW",
-          "autoVerify": true,
           "data": [
             {
               "scheme": "memora",
-              "host": "*"
+              "host": "callback"
             }
           ],
           "category": [

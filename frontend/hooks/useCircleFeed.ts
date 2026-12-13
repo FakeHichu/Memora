@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase/client';
-import { getBackendUrl } from '@/lib/photo-upload-v2';
+import { getBackendUrl } from '@/lib/photo-upload';
 import type { LocalPhotoPost } from '@/lib/photo-draft';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
@@ -43,7 +43,7 @@ export function useCircleFeed(circleId: string | null): UseCircleFeedResult {
       }
 
       const backendUrl = getBackendUrl();
-      const response = await fetch(`${backendUrl}/api/circles/${circleId}/feed`, {
+      const response = await fetch(`${backendUrl}/api/classes/${circleId}/feed`, {
         headers: {
           Authorization: `Bearer ${sessionData.session.access_token}`,
         },
@@ -111,8 +111,8 @@ export function useCircleFeed(circleId: string | null): UseCircleFeedResult {
             {
               event: 'INSERT',
               schema: 'public',
-              table: 'circle_posts',
-              filter: `circle_id=eq.${circleId}`,
+              table: 'daily_posts',
+              filter: `class_id=eq.${circleId}`,
             },
             async (payload) => {
               console.log('New Circle post detected:', payload.new);
@@ -126,7 +126,7 @@ export function useCircleFeed(circleId: string | null): UseCircleFeedResult {
 
                 const backendUrl = getBackendUrl();
                 const response = await fetch(
-                  `${backendUrl}/api/circles/${circleId}/feed`,
+                  `${backendUrl}/api/classes/${circleId}/feed`,
                   {
                     headers: {
                       Authorization: `Bearer ${sessionData.session.access_token}`,
@@ -168,8 +168,8 @@ export function useCircleFeed(circleId: string | null): UseCircleFeedResult {
             {
               event: 'DELETE',
               schema: 'public',
-              table: 'circle_posts',
-              filter: `circle_id=eq.${circleId}`,
+              table: 'daily_posts',
+              filter: `class_id=eq.${circleId}`,
             },
             (payload) => {
               console.log('Circle post deleted:', payload.old);

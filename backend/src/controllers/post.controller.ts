@@ -15,7 +15,7 @@ export class PostController {
     next: NextFunction,
   ) {
     try {
-      const { classId, base64, contentType } = req.body;
+      const { classId, base64 } = req.body;
       if (!classId || !base64) {
         return res.status(400).json({
           ok: false,
@@ -35,13 +35,13 @@ export class PostController {
       const uploadedPath = await StorageService.uploadPhoto(
         filePath,
         buffer,
-        contentType || "image/jpeg",
+        "image/jpeg",
       );
-      let downloadUrl = uploadedPath;
+      let downloadUrl: string | undefined;
       try {
-        downloadUrl = await StorageService.createSignedDownloadUrl(uploadedPath, 86400 * 7);
+        downloadUrl = await StorageService.createSignedDownloadUrl(uploadedPath, 3600);
       } catch {
-        // fallback
+        // Client will fetch a fresh signed URL on feed refresh
       }
       return res.status(201).json({
         ok: true,
@@ -65,6 +65,14 @@ export class PostController {
           ok: false,
           message: "Invalid post data",
           errors: parsed.error.flatten(),
+        });
+      }
+      // Ensure the submitted storage path is scoped to this class and user
+      const expectedPrefix = `${parsed.data.classId}/${req.userId}/`;
+      if (!parsed.data.photoPath.startsWith(expectedPrefix) || parsed.data.photoPath.includes("..")) {
+        return res.status(403).json({
+          ok: false,
+          message: "Invalid photo path for this class and user",
         });
       }
       const post = await PostService.createDailyPost(

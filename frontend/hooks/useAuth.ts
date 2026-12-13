@@ -12,44 +12,58 @@ const rememberMeStorageKey = 'memora.remember_me.v1';
 export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(!!supabase);
-  const [rememberMe, setRememberMe] = useState<boolean>(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
 
   useEffect(() => {
     if (!supabase) {
       return;
     }
 
+    const client = supabase;
     let isActive = true;
+    let receivedFreshSignIn = false;
 
-    // Check remember me preference and handle session accordingly
-    const initializeAuth = async () => {
-      const storedRememberMe = await AsyncStorage.getItem(rememberMeStorageKey);
-      const shouldRemember = storedRememberMe !== 'false'; // Default to true
-      
-      setRememberMe(shouldRemember);
-      
-      // If user didn't want to be remembered, clear the session
-      if (!shouldRemember) {
-        await supabase.auth.signOut();
-        setSession(null);
-        setIsLoading(false);
-        return;
+    const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
+      if (!isActive) return;
+      if (event === 'SIGNED_IN') {
+        receivedFreshSignIn = true;
       }
+      setSession(nextSession);
+    });
 
-      // Otherwise load the session normally
-      supabase.auth.getSession().then(({ data }) => {
+    const initializeAuth = async () => {
+      try {
+        const storedRememberMe = await AsyncStorage.getItem(rememberMeStorageKey).catch(
+          () => null,
+        );
+        const shouldRemember = storedRememberMe !== 'false'; // Default to true
+
+        if (!isActive) return;
+        setRememberMe(shouldRemember);
+
+        // Do not wipe a session that was just established by an in-progress OAuth flow
+        if (!shouldRemember && !receivedFreshSignIn) {
+          await client.auth.signOut().catch(() => undefined);
+          if (!isActive) return;
+          setSession(null);
+          return;
+        }
+
+        const { data } = await client.auth.getSession();
         if (!isActive) return;
         setSession(data.session);
-        setIsLoading(false);
-      });
+      } catch {
+        if (isActive) {
+          setSession(null);
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
     };
 
     initializeAuth();
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!isActive) return;
-      setSession(nextSession);
-    });
 
     return () => {
       isActive = false;
@@ -65,12 +79,13 @@ export function useAuth() {
   const signInWithEmail = async (email: string, password: string) => {
     const supa = supabase!;
     const { data, error } = await supa.auth.signInWithPassword({ email, password });
-    
-    // Store remember me preference after successful login
+
     if (!error && data.session) {
-      await AsyncStorage.setItem(rememberMeStorageKey, rememberMe.toString());
+      await AsyncStorage.setItem(rememberMeStorageKey, rememberMe.toString()).catch(
+        () => undefined,
+      );
     }
-    
+
     return { data, error };
   };
 
@@ -86,12 +101,11 @@ export function useAuth() {
     const supa = supabase!;
     const { error } = await supa.auth.signOut();
     setSession(null);
-    
-    // Clear remember me preference on sign out
+
     if (!rememberMe) {
-      await AsyncStorage.removeItem(rememberMeStorageKey);
+      await AsyncStorage.removeItem(rememberMeStorageKey).catch(() => undefined);
     }
-    
+
     return { error };
   };
 

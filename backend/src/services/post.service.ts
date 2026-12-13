@@ -119,10 +119,10 @@ export class PostService {
         try {
           photoUrl = await StorageService.createSignedDownloadUrl(
             post.photo_path,
-            86400, // 24 hours
+            3600, // 1 hour
           );
         } catch {
-          photoUrl = post.photo_path;
+          photoUrl = undefined;
         }
         const reactions = (post.reactions || []) as ReactionEntity[];
         const reactionsMap: Record<string, number> = {};

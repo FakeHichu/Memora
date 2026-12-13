@@ -202,26 +202,6 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
     if (matched) {
       setActiveCircle(matched);
       await AsyncStorage.setItem(ACTIVE_CIRCLE_KEY, circleId);
-      
-      // Also notify backend
-      if (supabase) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session) {
-          const backendUrl = getBackendUrl();
-          try {
-            await fetch(`${backendUrl}/api/circles/active`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${sessionData.session.access_token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ circleId }),
-            });
-          } catch {
-            // Non-fatal
-          }
-        }
-      }
     }
   }, [circles]);
 

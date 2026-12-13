@@ -11,7 +11,7 @@ import { Icon } from '../ui/Icons';
 import { radius, spacing, typography } from '@/constants/theme';
 import { useAppTheme } from '@/providers/ThemeProvider';
 import type { ThemeColors } from '@/constants/theme';
-import type { UploadProgress } from '@/lib/photo-upload-v2';
+import type { UploadProgress } from '@/lib/photo-upload';
 
 interface UploadProgressModalProps {
   visible: boolean;
