@@ -28,10 +28,23 @@ import { useUnifiedCircle } from '@/contexts/CircleContext';
 import { useClass } from '@/hooks/useClass';
 import { supabase } from '@/lib/supabase/client';
 import { getBackendUrl, postMemoryToCircle, fetchWithTimeout } from '@/lib/photo-upload';
-import { getLocalPhotoPosts, type LocalPhotoPost } from '@/lib/photo-draft';
+import type { LocalPhotoPost } from '@/lib/photo-draft';
 
 type CircleViewMode = 'list' | 'details';
 type CircleTab = 'Memories' | 'Members' | 'Events';
+
+function getTimeAgo(dateStr?: string): string {
+  if (!dateStr) return '';
+  try {
+    const diffMs = Date.now() - new Date(dateStr).getTime();
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    if (diffHours < 1) return 'Just now';
+    if (diffHours < 24) return `${diffHours}h ago`;
+    return `${Math.floor(diffHours / 24)}d ago`;
+  } catch {
+    return '';
+  }
+}
 
 export default function CircleScreen() {
   const { colors, mode } = useAppTheme();
@@ -46,8 +59,10 @@ export default function CircleScreen() {
   const [activeTab, setActiveTab] = useState<CircleTab>('Memories');
   const [searchQuery, setSearchQuery] = useState('');
   const [sharedPosts, setSharedPosts] = useState<LocalPhotoPost[]>([]);
+  const [circleMembers, setCircleMembers] = useState<Array<{ id: string; name: string; avatar: string | null; role: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoadingMembers, setIsLoadingMembers] = useState(false);
 
   // In-Circle Upload
   const [uploadModalVisible, setUploadModalVisible] = useState(false);
@@ -64,12 +79,12 @@ export default function CircleScreen() {
     }));
   };
 
-  const currentCircle = activeCircle || {
-    id: activeClass?.id || 'circle-1',
-    name: activeClass?.name || 'Cyber Security 2026',
-    memberCount: activeClass?.member_count || 24,
-    description: 'Our class circle for Cyber Security 2026. Share, connect and make memories!',
-  };
+  const currentCircle = activeCircle || (activeClass ? {
+    id: activeClass.id,
+    name: activeClass.name,
+    memberCount: activeClass.member_count || 0,
+    description: 'Class circle for ' + activeClass.name,
+  } : null);
 
   const loadFeed = useCallback(async () => {
     setIsLoading(true);
@@ -85,13 +100,13 @@ export default function CircleScreen() {
                 Authorization: `Bearer ${sessionData.session.access_token}`,
               },
             },
-            2500,
+            5000, // Increased timeout to 5s
           );
           if (response.ok) {
             const feedData = await response.json();
             const serverPosts = (feedData.posts || []).map((p: any) => ({
               id: p.id,
-              uri: p.photoUrl || p.photo_path,
+              uri: p.photoUrl || '',
               caption: p.caption || '',
               authorName: p.authorName || 'Classmate',
               authorAvatar: p.authorAvatar || null,
@@ -104,18 +119,57 @@ export default function CircleScreen() {
             setSharedPosts(serverPosts);
             setIsLoading(false);
             return;
+          } else {
+            console.warn('Circle feed load failed with status:', response.status);
           }
         }
       }
-
-      // Fallback local posts
-      const local = await getLocalPhotoPosts();
-      setSharedPosts(local);
-    } catch {
-      const local = await getLocalPhotoPosts();
-      setSharedPosts(local);
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+        console.warn('Circle feed request timed out - backend may be slow or unreachable');
+      } else {
+        console.error('Failed to load feed:', err);
+      }
     } finally {
       setIsLoading(false);
+    }
+  }, [currentCircle?.id]);
+
+  const loadMembers = useCallback(async () => {
+    if (!currentCircle?.id || !supabase) return;
+    
+    setIsLoadingMembers(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) return;
+
+      const backendUrl = getBackendUrl();
+      const response = await fetchWithTimeout(
+        `${backendUrl}/api/classes/${currentCircle.id}/members`,
+        {
+          headers: {
+            Authorization: `Bearer ${sessionData.session.access_token}`,
+          },
+        },
+        5000, // Increased timeout to 5s
+      );
+
+      if (response.ok) {
+        const data = await response.json();
+        setCircleMembers(data.members || []);
+      } else {
+        console.warn('Members load failed with status:', response.status);
+      }
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+        console.warn('Members request timed out - backend may be slow or unreachable');
+      } else {
+        console.error('Failed to load members:', err);
+      }
+    } finally {
+      setIsLoadingMembers(false);
     }
   }, [currentCircle?.id]);
 
@@ -124,7 +178,8 @@ export default function CircleScreen() {
       refreshCircles();
       refreshClasses();
       loadFeed();
-    }, [refreshCircles, refreshClasses, loadFeed])
+      loadMembers();
+    }, [refreshCircles, refreshClasses, loadFeed, loadMembers])
   );
 
   const handleRefresh = async () => {
@@ -132,6 +187,7 @@ export default function CircleScreen() {
     await refreshCircles();
     await refreshClasses();
     await loadFeed();
+    await loadMembers();
     setIsRefreshing(false);
   };
 
@@ -149,10 +205,21 @@ export default function CircleScreen() {
   };
 
   const handleUploadSubmit = async () => {
-    if (!selectedPhotoUri) return;
+    if (!selectedPhotoUri || !currentCircle?.id) return;
     setIsUploading(true);
     try {
-      await postMemoryToCircle(currentCircle.id, selectedPhotoUri, uploadCaption.trim());
+      const result = await postMemoryToCircle(
+        currentCircle.id,
+        selectedPhotoUri,
+        uploadCaption.trim(),
+      );
+      if (!result.ok) {
+        showToast({
+          message: result.message || 'Upload failed. Please try again.',
+          variant: 'error',
+        });
+        return;
+      }
       showToast({ message: 'Memory shared with circle!', variant: 'success' });
       setUploadModalVisible(false);
       setSelectedPhotoUri(null);
@@ -165,15 +232,8 @@ export default function CircleScreen() {
     }
   };
 
-  // Combine circles list for Screen 7
-  const displayCircles = circles.length > 0 ? circles : [
-    { id: 'cs-2026', name: 'Cyber Security 2026', memberCount: 24, isDefault: true },
-    { id: 'tech-enthusiasts', name: 'Tech Enthusiasts', memberCount: 16, isDefault: false },
-    { id: 'friends-forever', name: 'Friends Forever', memberCount: 12, isDefault: false },
-    { id: 'college-buddies', name: 'College Buddies', memberCount: 20, isDefault: false },
-  ];
-
-  const filteredCircles = displayCircles.filter((c) =>
+  // Use only real circles - no demo data
+  const filteredCircles = circles.filter((c) =>
     c.name.toLowerCase().includes(searchQuery.toLowerCase().trim())
   );
 
@@ -227,38 +287,48 @@ export default function CircleScreen() {
 
           {/* Circles List */}
           <View style={styles.circlesList}>
-            {filteredCircles.map((circle) => {
-              const isSelected = circle.id === currentCircle.id || (circle as any).isDefault;
-              return (
-                <Pressable
-                  key={circle.id}
-                  style={styles.circleItemCard}
-                  onPress={() => {
-                    selectCircle(circle.id);
-                    setViewMode('details');
-                  }}
-                  accessibilityRole="button"
-                >
-                  <View style={styles.circleItemAvatar}>
-                    <Avatar name={circle.name} size={44} ring={isSelected} />
-                  </View>
-
-                  <View style={styles.circleItemDetails}>
-                    <Text style={styles.circleItemName}>{circle.name}</Text>
-                    <Text style={styles.circleItemMembers}>
-                      {circle.memberCount} members
-                    </Text>
-                  </View>
-
-                  {/* Active / Checked indicator */}
-                  {isSelected && (
-                    <View style={styles.checkBadge}>
-                      <Icon name="heart" size={14} color={colors.crust} />
+            {filteredCircles.length > 0 ? (
+              filteredCircles.map((circle) => {
+                const isSelected = circle.id === currentCircle?.id;
+                return (
+                  <Pressable
+                    key={circle.id}
+                    style={styles.circleItemCard}
+                    onPress={() => {
+                      selectCircle(circle.id);
+                      setViewMode('details');
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.circleItemAvatar}>
+                      <Avatar name={circle.name} size={44} ring={isSelected} />
                     </View>
-                  )}
-                </Pressable>
-              );
-            })}
+
+                    <View style={styles.circleItemDetails}>
+                      <Text style={styles.circleItemName}>{circle.name}</Text>
+                      <Text style={styles.circleItemMembers}>
+                        {circle.memberCount} members
+                      </Text>
+                    </View>
+
+                    {/* Active / Checked indicator */}
+                    {isSelected && (
+                      <View style={styles.checkBadge}>
+                        <Icon name="heart" size={14} color={colors.crust} />
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              })
+            ) : (
+              <View style={styles.emptyState}>
+                <Icon name="users" size={48} color={colors.textMuted} />
+                <Text style={styles.emptyStateTitle}>No Circles Yet</Text>
+                <Text style={styles.emptyStateText}>
+                  Create a circle or join one to start sharing memories with your classmates.
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* Bottom Create Circle Button */}
@@ -274,9 +344,33 @@ export default function CircleScreen() {
     );
   }
 
+  if (!currentCircle) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.emptyState}>
+          <Icon name="users" size={48} color={colors.textMuted} />
+          <Text style={styles.emptyStateTitle}>No Active Circle</Text>
+          <Text style={styles.emptyStateText}>
+            Create or join a circle to start sharing memories.
+          </Text>
+          <Pressable
+            style={styles.createCircleBtn}
+            onPress={() => router.push('/(onboarding)/create-class')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.createCircleBtnText}>Create Circle</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // ==========================================
   // VIEW 2: CIRCLE DETAILS SCREEN (Screen 8)
   // ==========================================
+  const displayPosts = sharedPosts;
+  const displayMembers = circleMembers;
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView
@@ -292,18 +386,18 @@ export default function CircleScreen() {
       >
         {/* Cover Photo Header with < and ... actions */}
         <View style={styles.coverContainer}>
-          <Image
-            source={{
-              uri:
-                sharedPosts[0]?.uri ||
-                'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=800&auto=format&fit=crop',
-            }}
-            style={styles.coverImage}
-            resizeMode="cover"
-          />
+          {sharedPosts[0]?.uri ? (
+            <Image
+              source={{ uri: sharedPosts[0].uri }}
+              style={styles.coverImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={[styles.coverImage, { backgroundColor: colors.surface }]} />
+          )}
           <View style={styles.coverOverlay} />
 
-          {/* Header navigation over cover photo */}
+          {/* Header navigation over cover photo matching Screen 8 */}
           <View style={styles.coverHeaderRow}>
             <Pressable
               onPress={() => setViewMode('list')}
@@ -312,13 +406,16 @@ export default function CircleScreen() {
             >
               <Icon name="arrow-left" size={20} color="#FFFFFF" />
             </Pressable>
+            <Text style={styles.coverHeaderTitle} numberOfLines={1}>
+              {currentCircle.name}
+            </Text>
             <Pressable
               onPress={() => {
                 if (activeClass?.join_code) {
                   Clipboard.setString(activeClass.join_code);
                   showToast({ message: `Invite code "${activeClass.join_code}" copied!`, variant: 'success' });
                 } else {
-                  showToast({ message: 'Cyber Security 2026 circle active', variant: 'default' });
+                  showToast({ message: `${currentCircle.name} active`, variant: 'default' });
                 }
               }}
               style={styles.coverNavBtn}
@@ -329,47 +426,53 @@ export default function CircleScreen() {
           </View>
         </View>
 
-        {/* Circle Meta Section */}
+        {/* Circle Meta Section (Elevated Card Overlapping Cover Photo) */}
         <View style={styles.circleInfoSection}>
           <Text style={styles.detailsTitle}>{currentCircle.name}</Text>
-          <Text style={styles.detailsMembersCount}>{currentCircle.memberCount} members</Text>
 
-          {/* Member Avatars Stack */}
-          <View style={styles.avatarStackRow}>
-            {['Sarah', 'Alex', 'Priya', 'David'].map((name, i) => (
-              <View
-                key={name}
-                style={[
-                  styles.stackedAvatarWrap,
-                  { marginLeft: i === 0 ? 0 : -10, zIndex: 10 - i },
-                ]}
-              >
-                <Avatar name={name} size={30} ring />
-              </View>
-            ))}
-            <View
-              style={[
-                styles.stackedAvatarWrap,
-                styles.overflowAvatarWrap,
-                { marginLeft: -10, zIndex: 5 },
-              ]}
-            >
-              <Text style={styles.overflowText}>+18</Text>
+          {/* Member Avatars Stack + Member count */}
+          <View style={styles.membersMetaRow}>
+            <View style={styles.avatarStackRow}>
+              {displayMembers.slice(0, 5).map((member, i) => (
+                <View
+                  key={member.id}
+                  style={[
+                    styles.stackedAvatarWrap,
+                    { marginLeft: i === 0 ? 0 : -10, zIndex: 10 - i },
+                  ]}
+                >
+                  <Avatar name={member.name} size={32} ring photoUri={member.avatar || undefined} />
+                </View>
+              ))}
+              {displayMembers.length > 5 && (
+                <View
+                  style={[
+                    styles.stackedAvatarWrap,
+                    styles.overflowAvatarWrap,
+                    { marginLeft: -10, zIndex: 4 },
+                  ]}
+                >
+                  <Text style={styles.overflowText}>+{displayMembers.length - 5}</Text>
+                </View>
+              )}
             </View>
+            <Text style={styles.detailsMembersCount}>
+              {currentCircle.memberCount || circleMembers.length} members
+            </Text>
           </View>
 
           {/* Description */}
           <Text style={styles.descriptionText}>
-            Our class circle for Cyber Security 2026. Share, connect and make memories!
+            {currentCircle.description || `Our class circle for ${currentCircle.name}. Share, connect and make memories!`}
           </Text>
 
-          {/* Upload Memory Button */}
+          {/* Upload Memory Button matching exact reference */}
           <Pressable
             style={styles.uploadMemoryBtn}
             onPress={handlePickPhoto}
             accessibilityRole="button"
           >
-            <Icon name="picture" size={18} color={colors.accent} />
+            <Icon name="camera" size={18} color={colors.crust} />
             <Text style={styles.uploadMemoryBtnText}>Upload Memory</Text>
           </Pressable>
         </View>
@@ -392,6 +495,7 @@ export default function CircleScreen() {
                 >
                   {tab}
                 </Text>
+                {isActive && <View style={styles.activeTabLine} />}
               </Pressable>
             );
           })}
@@ -402,22 +506,20 @@ export default function CircleScreen() {
           <View style={styles.memoriesFeedSection}>
             {isLoading ? (
               <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
-            ) : sharedPosts.length === 0 ? (
+            ) : displayPosts.length === 0 ? (
               <View style={styles.emptyFeed}>
-                <Text style={styles.emptyFeedText}>No memories shared yet.</Text>
-                <Pressable onPress={handlePickPhoto} style={styles.firstPhotoBtn}>
-                  <Text style={styles.firstPhotoBtnText}>Be the first to post!</Text>
-                </Pressable>
+                <Icon name="camera" size={32} color={colors.textMuted} />
+                <Text style={styles.emptyFeedText}>No memories shared in this circle yet.</Text>
               </View>
             ) : (
-              sharedPosts.map((post) => (
+              displayPosts.map((post) => (
                 <View key={post.id} style={styles.feedCard}>
                   {/* Author Row */}
                   <View style={styles.feedAuthorRow}>
-                    <Avatar name={post.authorName || 'Sarah'} size={38} ring photoUri={post.authorAvatar || undefined} />
+                    <Avatar name={post.authorName || 'Classmate'} size={38} ring photoUri={post.authorAvatar || undefined} />
                     <View style={styles.feedAuthorInfo}>
-                      <Text style={styles.feedAuthorName}>{post.authorName || 'Sarah'}</Text>
-                      <Text style={styles.feedTimestamp}>2h ago</Text>
+                      <Text style={styles.feedAuthorName}>{post.authorName || 'Classmate'}</Text>
+                      <Text style={styles.feedTimestamp}>{getTimeAgo(post.createdAt)}</Text>
                     </View>
                     <Text style={styles.optionsDot}>⋯</Text>
                   </View>
@@ -427,7 +529,7 @@ export default function CircleScreen() {
                     <Text style={styles.feedCaption}>{post.caption}</Text>
                   ) : null}
 
-                  {/* Large Photo with Instagram-inspired Double-Tap Heart Burst */}
+                  {/* Large Photo */}
                   <DoubleTapPhoto
                     uri={post.uri}
                     style={styles.feedImage}
@@ -454,7 +556,7 @@ export default function CircleScreen() {
                           likedPosts[post.id] && { color: colors.accent, fontWeight: '700' },
                         ]}
                       >
-                        {likedPosts[post.id] ? 125 : 124}
+                        {Object.values(post.reactions || {}).reduce((sum, v) => sum + (v as number), 0) + (likedPosts[post.id] ? 1 : 0)}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -462,8 +564,8 @@ export default function CircleScreen() {
                       onPress={() => router.push(`/post/${post.id}`)}
                       hitSlop={8}
                     >
-                      <Icon name="picture" size={18} color={colors.textSecondary} />
-                      <Text style={styles.feedActionCount}>{post.commentCount || 12}</Text>
+                      <Icon name="comment" size={18} color={colors.textSecondary} />
+                      <Text style={styles.feedActionCount}>{post.commentCount ?? 0}</Text>
                     </Pressable>
                     <View style={{ flex: 1 }} />
                     <Icon name="bookmark" size={18} color={colors.textSecondary} />
@@ -476,17 +578,23 @@ export default function CircleScreen() {
 
         {activeTab === 'Members' && (
           <View style={styles.membersSection}>
-            {['Sarah Jenkins', 'Alex Rivera', 'Priya Patel', 'David Chen', 'Maria Gomez', 'You'].map(
-              (name) => (
-                <View key={name} style={styles.memberListItem}>
-                  <Avatar name={name} size={40} />
+            {isLoadingMembers ? (
+              <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+            ) : circleMembers.length === 0 ? (
+              <View style={styles.emptyFeed}>
+                <Text style={styles.emptyFeedText}>No members found.</Text>
+              </View>
+            ) : (
+              circleMembers.map((member) => (
+                <View key={member.id} style={styles.memberListItem}>
+                  <Avatar name={member.name} size={40} photoUri={member.avatar || undefined} />
                   <View style={styles.memberListInfo}>
-                    <Text style={styles.memberListName}>{name}</Text>
-                    <Text style={styles.memberListRole}>Classmate</Text>
+                    <Text style={styles.memberListName}>{member.name}</Text>
+                    <Text style={styles.memberListRole}>{member.role || 'Member'}</Text>
                   </View>
                   <Icon name="chevron-right" size={16} color={colors.textMuted} />
                 </View>
-              )
+              ))
             )}
           </View>
         )}
@@ -611,6 +719,25 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     circlesList: {
       gap: 12,
     },
+    emptyState: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 60,
+      paddingHorizontal: 40,
+      gap: 12,
+    },
+    emptyStateTitle: {
+      fontSize: 18,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: 8,
+    },
+    emptyStateText: {
+      fontSize: 14,
+      color: colors.textMuted,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
     circleItemCard: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -683,7 +810,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     coverContainer: {
       width: '100%',
-      height: 190,
+      height: 215,
       position: 'relative',
     },
     coverImage: {
@@ -698,21 +825,48 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 20,
-      paddingTop: 12,
+      paddingHorizontal: 16,
+      paddingTop: 10,
     },
     coverNavBtn: {
       width: 36,
       height: 36,
       borderRadius: 18,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: 'rgba(0, 0, 0, 0.45)',
       alignItems: 'center',
       justifyContent: 'center',
     },
+    coverHeaderTitle: {
+      flex: 1,
+      textAlign: 'center',
+      fontSize: 17,
+      fontWeight: '700',
+      color: '#FFFFFF',
+      letterSpacing: -0.2,
+      paddingHorizontal: 8,
+    },
     circleInfoSection: {
-      paddingHorizontal: 20,
-      paddingTop: 16,
-      gap: 10,
+      marginHorizontal: 16,
+      marginTop: -24,
+      backgroundColor: isDark ? colors.surface0 : colors.card,
+      borderRadius: 20,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : colors.border,
+      gap: 12,
+      ...(Platform.OS === 'web'
+        ? ({
+            boxShadow: isDark
+              ? '0 10px 28px rgba(0, 0, 0, 0.5)'
+              : '0 8px 24px rgba(76, 79, 105, 0.1)',
+          } as any)
+        : {
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: isDark ? 0.4 : 0.08,
+            shadowRadius: 14,
+            elevation: 6,
+          }),
     },
     detailsTitle: {
       fontSize: 22,
@@ -720,31 +874,35 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       color: colors.textPrimary,
       letterSpacing: -0.4,
     },
+    membersMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+    },
     detailsMembersCount: {
-      fontSize: 13,
+      fontSize: 14,
       color: colors.textSecondary,
-      fontWeight: '500',
+      fontWeight: '600',
     },
     avatarStackRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginVertical: 4,
     },
     stackedAvatarWrap: {
       borderWidth: 2,
-      borderColor: colors.background,
+      borderColor: isDark ? colors.surface0 : colors.card,
       borderRadius: 999,
     },
     overflowAvatarWrap: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
       backgroundColor: isDark ? colors.surface1 : colors.backgroundSecondary,
       alignItems: 'center',
       justifyContent: 'center',
     },
     overflowText: {
-      fontSize: 10,
+      fontSize: 11,
       fontWeight: '700',
       color: colors.textSecondary,
     },
@@ -758,42 +916,58 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
-      backgroundColor: isDark ? colors.surface0 : colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 14,
-      paddingVertical: 12,
-      marginTop: 4,
+      backgroundColor: colors.accent,
+      borderRadius: 999,
+      paddingVertical: 13,
+      marginTop: 6,
+      ...(Platform.OS === 'web'
+        ? ({
+            boxShadow: isDark
+              ? '0 6px 18px rgba(180, 190, 254, 0.4)'
+              : '0 6px 18px rgba(114, 135, 253, 0.3)',
+          } as any)
+        : {
+            shadowColor: colors.accent,
+            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.35,
+            shadowRadius: 8,
+            elevation: 5,
+          }),
     },
     uploadMemoryBtnText: {
       fontSize: 15,
       fontWeight: '700',
-      color: colors.accent,
+      color: colors.crust,
     },
     segmentedTabs: {
       flexDirection: 'row',
-      marginHorizontal: 20,
-      marginTop: 20,
-      marginBottom: 12,
-      backgroundColor: isDark ? colors.surface0 : colors.backgroundSecondary,
-      borderRadius: 12,
-      padding: 4,
-      gap: 4,
+      marginHorizontal: 16,
+      marginTop: 18,
+      marginBottom: 14,
+      borderBottomWidth: 1,
+      borderBottomColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)',
     },
     segmentedTab: {
       flex: 1,
-      paddingVertical: 8,
+      paddingVertical: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 10,
+      position: 'relative',
     },
-    segmentedTabActive: {
-      backgroundColor: colors.card,
+    segmentedTabActive: {},
+    activeTabLine: {
+      position: 'absolute',
+      bottom: -1,
+      left: 14,
+      right: 14,
+      height: 2.5,
+      backgroundColor: colors.accent,
+      borderRadius: 2,
     },
     segmentedTabText: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '600',
-      color: colors.textMuted,
+      color: colors.textSecondary,
     },
     segmentedTabTextActive: {
       color: colors.textPrimary,

@@ -14,10 +14,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase/client';
 import { radius, spacing, typography, layout, borders } from '@/constants/theme';
 import { useAppTheme } from '@/providers/ThemeProvider';
-import {
-  getLocalPhotoPosts,
-  type LocalPhotoPost,
-} from '@/lib/photo-draft';
+import type { LocalPhotoPost } from '@/lib/photo-draft';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { BackgroundPattern } from '@/components/ui/BackgroundPattern';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -47,20 +44,19 @@ function getTimeAgo(dateStr: string): string {
   }
 }
 
-/** Loads circle feed with fast timeout & direct Supabase fallback */
 async function loadCircleFeed(circleId: string, token: string): Promise<LocalPhotoPost[]> {
   try {
     const backendUrl = getBackendUrl();
     const response = await fetchWithTimeout(
       `${backendUrl}/api/classes/${circleId}/feed`,
       { headers: { Authorization: `Bearer ${token}` } },
-      2500,
+      5000, // Increased timeout to 5s
     );
     if (response.ok) {
       const data = await response.json();
       return (data.posts || []).map((p: any): LocalPhotoPost => ({
         id: p.id,
-        uri: p.photoUrl || p.photo_path || '',
+        uri: p.photoUrl || '',
         caption: p.caption || '',
         authorName: p.authorName || 'Classmate',
         authorAvatar: p.authorAvatar || null,
@@ -70,83 +66,20 @@ async function loadCircleFeed(circleId: string, token: string): Promise<LocalPho
         userReaction: p.userReaction ?? null,
         commentCount: Array.isArray(p.comments) ? p.comments.length : (p.comment_count ?? 0),
       }));
+    } else {
+      console.warn('Feed load failed with status:', response.status);
     }
-  } catch {
-    // Backend offline or timed out; fall through to direct Supabase query
-  }
-
-  // Direct Supabase query fallback
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('daily_posts')
-        .select(`
-          id,
-          photo_path,
-          caption,
-          created_at,
-          user_id,
-          reactions (reaction_type, user_id),
-          profiles:user_id (display_name, username, avatar_path),
-          comments (id)
-        `)
-        .eq('class_id', circleId)
-        .is('deleted_at', null)
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (!error && data && data.length > 0) {
-        return data.map((p: any): LocalPhotoPost => {
-          const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
-          const reactions = p.reactions || [];
-          const reactionsMap: Record<string, number> = {};
-          for (const r of reactions) {
-            reactionsMap[r.reaction_type] = (reactionsMap[r.reaction_type] || 0) + 1;
-          }
-          return {
-            id: p.id,
-            uri: p.photo_path || '',
-            caption: p.caption || '',
-            authorName: profile?.display_name || profile?.username || 'Classmate',
-            authorAvatar: profile?.avatar_path || null,
-            category: 'General' as const,
-            createdAt: p.created_at || new Date().toISOString(),
-            reactions: reactionsMap,
-            userReaction: null,
-            commentCount: Array.isArray(p.comments) ? p.comments.length : 0,
-          };
-        });
-      }
-    } catch {}
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
+      console.warn('Feed request timed out - backend may be slow or unreachable');
+    } else {
+      console.error('Failed to load circle feed:', err);
+    }
   }
 
   return [];
 }
-
-const DEFAULT_FEED_POSTS: LocalPhotoPost[] = [
-  {
-    id: 'sarah-memory-1',
-    uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=800&auto=format&fit=crop',
-    caption: 'Classroom vibes during the afternoon review session!',
-    authorName: 'Sarah',
-    authorAvatar: null,
-    category: 'General',
-    createdAt: new Date().toISOString(),
-    reactions: { heart: 124 },
-    commentCount: 12,
-  },
-  {
-    id: 'alex-memory-2',
-    uri: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=800&auto=format&fit=crop',
-    caption: 'Golden hour study session on the quad with everyone',
-    authorName: 'Alex',
-    authorAvatar: null,
-    category: 'General',
-    createdAt: new Date(Date.now() - 7200000).toISOString(),
-    reactions: { heart: 89 },
-    commentCount: 8,
-  },
-];
 
 export default function HomeScreen() {
   const { colors, mode } = useAppTheme();
@@ -182,11 +115,8 @@ export default function HomeScreen() {
           }
         }
       }
-
-      const local = await getLocalPhotoPosts();
-      setLocalPosts(local);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      console.error('Failed to load home data:', err);
     } finally {
       setIsLoading(false);
     }
@@ -206,27 +136,25 @@ export default function HomeScreen() {
     setIsRefreshing(false);
   };
 
-  // Merge deduplicated posts (circle posts take precedence)
-  const allPostsMap = new Map<string, LocalPhotoPost>();
-  localPosts.filter((p) => !p.isArchived).forEach((p) => allPostsMap.set(p.id, p));
-  circlePosts.forEach((p) => allPostsMap.set(p.id, p));
-  const allPosts = Array.from(allPostsMap.values()).sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
-
-  const displayPosts = allPosts.length > 0 ? allPosts : DEFAULT_FEED_POSTS;
+  const displayPosts = circlePosts;
   const recentPreviews = displayPosts.slice(0, 5);
 
   const handleToggleLike = async (postId: string) => {
     const current = !!likedPosts[postId];
     setLikedPosts((prev) => ({ ...prev, [postId]: !current }));
 
-    if (!supabase) return;
+    if (!supabase) {
+      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+      return;
+    }
     try {
       const { data: sess } = await supabase.auth.getSession();
-      if (!sess?.session) return;
+      if (!sess?.session) {
+        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+        return;
+      }
       const backendUrl = getBackendUrl();
-      await fetchWithTimeout(
+      const res = await fetchWithTimeout(
         `${backendUrl}/api/posts/${postId}/reactions`,
         {
           method: 'POST',
@@ -236,10 +164,13 @@ export default function HomeScreen() {
           },
           body: JSON.stringify({ reactionType: 'heart' }),
         },
-        2500,
+        4000,
       );
+      if (!res.ok) {
+        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
+      }
     } catch {
-      // silent
+      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
     }
   };
 
@@ -412,7 +343,7 @@ export default function HomeScreen() {
                 const isLiked = !!likedPosts[post.id];
                 const baseLikes = Object.values(post.reactions || {}).reduce(
                   (sum, v) => sum + (v as number),
-                  124
+                  0
                 );
                 const countLikes = isLiked ? baseLikes + 1 : baseLikes;
 
@@ -493,28 +424,41 @@ export default function HomeScreen() {
                           hitSlop={6}
                         >
                           <Icon
-                            name="picture"
+                            name="comment"
                             size={18}
                             color={colors.textSecondary}
                           />
                           <Text style={styles.actionCount}>
-                            {post.commentCount || 12}
+                            {post.commentCount ?? 0}
                           </Text>
                         </Pressable>
                       </View>
 
-                      {/* Share */}
-                      <Pressable
-                        style={styles.actionButton}
-                        onPress={() => router.push(`/post/${post.id}`)}
-                        hitSlop={6}
-                      >
-                        <Icon
-                          name="share"
-                          size={18}
-                          color={colors.textSecondary}
-                        />
-                      </Pressable>
+                      {/* Right actions: Share and Bookmark matching reference */}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                        <Pressable
+                          style={styles.actionButton}
+                          onPress={() => router.push(`/post/${post.id}`)}
+                          hitSlop={6}
+                        >
+                          <Icon
+                            name="share"
+                            size={18}
+                            color={colors.textSecondary}
+                          />
+                        </Pressable>
+                        <Pressable
+                          style={styles.actionButton}
+                          onPress={() => router.push(`/post/${post.id}`)}
+                          hitSlop={6}
+                        >
+                          <Icon
+                            name="bookmark"
+                            size={18}
+                            color={colors.textSecondary}
+                          />
+                        </Pressable>
+                      </View>
                     </View>
                   </View>
                 );

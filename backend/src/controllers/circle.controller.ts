@@ -104,13 +104,25 @@ export class CircleController {
       );
 
       // Now that membership is verified, proceed with upload
-      const cleanBase64 = base64.replace(/^data:image\/\w+;base64,/, "");
+      // Strip data URI prefix robustly (handles both "data:image/jpeg;base64," and "data:image/png;base64," etc.)
+      const cleanBase64 = base64.replace(/^data:[^;]+;base64,/, "");
       const buffer = Buffer.from(cleanBase64, "base64");
+
+      // Determine content type - prefer provided type, otherwise detect from base64 prefix
+      let detectedContentType = contentType || "image/jpeg";
+      if (!contentType) {
+        // Simple detection: if base64 starts with iVBOR... it's likely PNG, otherwise JPEG
+        const base6aPrefix = cleanBase64.substring(0, 20);
+        if (base6aPrefix.startsWith("iVBOR")) {
+          detectedContentType = "image/png";
+        }
+      }
+
       const filePath = `circles/${circleId}/${req.userId}/${Date.now()}.jpg`;
       const uploadedPath = await StorageService.uploadPhoto(
         filePath,
         buffer,
-        contentType || "image/jpeg",
+        detectedContentType,
       );
 
       // Update the post with the actual photo path
@@ -120,7 +132,7 @@ export class CircleController {
       try {
         downloadUrl = await StorageService.createSignedDownloadUrl(uploadedPath, 86400 * 7);
       } catch {
-        // fallback
+        // fallback - use uploadedPath as-is
       }
 
       return res.status(201).json({

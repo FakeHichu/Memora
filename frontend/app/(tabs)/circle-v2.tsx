@@ -30,7 +30,7 @@ import { Icon } from '@/components/ui/Icons';
 import { useToast } from '@/components/ui/Toast';
 import { useUnifiedCircle } from '@/contexts/CircleContext';
 import { useCircleFeed } from '@/hooks/useCircleFeed';
-import { uploadPhotoToCircle, type UploadProgress } from '@/lib/photo-upload-v2';
+import { uploadPhotoToCircle, type UploadProgress } from '@/lib/photo-upload';
 import { UploadProgressModal } from '@/components/circle/UploadProgressModal';
 import { NewPostsBanner } from '@/components/circle/NewPostsBanner';
 import { CircleSwitcher } from '@/components/circle/CircleSwitcher';

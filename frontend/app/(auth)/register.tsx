@@ -19,6 +19,8 @@ import { useAppTheme } from '@/providers/ThemeProvider';
 import { HeartMark } from '@/components/ui/HeartMark';
 import { SocialAuthButtons } from '@/components/ui/SocialAuthButtons';
 import { supabase } from '@/lib/supabase/client';
+import { makeRedirectUri } from 'expo-auth-session';
+import { signInWithGoogle } from '@/lib/supabase/auth';
 
 export default function RegisterScreen() {
   const { colors, mode } = useAppTheme();
@@ -29,6 +31,8 @@ export default function RegisterScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   
   const [fullNameError, setFullNameError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -77,6 +81,7 @@ export default function RegisterScreen() {
   };
 
   const handleRegister = async () => {
+    setErrorMessage(null);
     const isFullNameValid = validateFullName(fullName);
     const isEmailValid = validateEmail(email);
     const isPasswordValid = validatePassword(password);
@@ -90,11 +95,7 @@ export default function RegisterScreen() {
 
     try {
       if (!supabase) {
-        Alert.alert(
-          'Service Unavailable',
-          'Authentication service is not configured. Please check your setup.',
-          [{ text: 'OK' }]
-        );
+        setErrorMessage('Authentication is not configured. Please try again later.');
         return;
       }
 
@@ -107,32 +108,17 @@ export default function RegisterScreen() {
             full_name: fullName.trim(),
             username: autoUsername,
           },
+          emailRedirectTo: Platform.OS === 'web'
+            ? `${window.location.origin}/callback`
+            : makeRedirectUri({ scheme: 'memora', path: 'callback' }),
         },
       });
 
       if (authError) {
         console.error('Signup error:', authError);
-        
-        // Handle specific error cases
-        if (authError.message.includes('already registered')) {
-          Alert.alert(
-            'Email Already Registered',
-            'This email is already registered. Please sign in or use a different email.',
-            [{ text: 'OK' }]
-          );
-        } else if (authError.message.includes('Password')) {
-          Alert.alert(
-            'Password Error',
-            authError.message,
-            [{ text: 'OK' }]
-          );
-        } else {
-          Alert.alert(
-            'Registration Failed',
-            authError.message || 'Unable to create account. Please try again.',
-            [{ text: 'OK' }]
-          );
-        }
+        setErrorMessage(authError.message.includes('already registered')
+          ? 'This email is already registered. Please sign in or use a different email.'
+          : authError.message || 'Unable to create account. Please try again.');
         return;
       }
 
@@ -179,7 +165,7 @@ export default function RegisterScreen() {
         // Email confirmation required
         Alert.alert(
           'Check Your Email',
-          `We've sent a confirmation email to ${email}. Please click the link in the email to verify your account, then sign in.`,
+          `We've sent a confirmation email to ${email.trim()}. Please click the link in the email to verify your account, then sign in.`,
           [
             {
               text: 'Go to Sign In',
@@ -197,6 +183,21 @@ export default function RegisterScreen() {
       );
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleGoogleSignUp = async () => {
+    setErrorMessage(null);
+    setIsGoogleLoading(true);
+    try {
+      const { error } = await signInWithGoogle();
+      if (error && !error.message.toLowerCase().includes('cancel')) {
+        setErrorMessage(error.message || 'Google sign-up failed. Please try again.');
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Google sign-up failed. Please try again.');
+    } finally {
+      setIsGoogleLoading(false);
     }
   };
 
@@ -230,7 +231,7 @@ export default function RegisterScreen() {
                   autoComplete="name"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  editable={!isSubmitting}
+              editable={!isSubmitting && !isGoogleLoading}
                   style={styles.input}
                 />
               </View>
@@ -254,7 +255,7 @@ export default function RegisterScreen() {
                   autoComplete="email"
                   keyboardType="email-address"
                   returnKeyType="next"
-                  editable={!isSubmitting}
+                  editable={!isSubmitting && !isGoogleLoading}
                   style={styles.input}
                 />
               </View>
@@ -277,7 +278,7 @@ export default function RegisterScreen() {
                   secureTextEntry={!showPassword}
                   autoComplete="new-password"
                   returnKeyType="next"
-                  editable={!isSubmitting}
+                  editable={!isSubmitting && !isGoogleLoading}
                   style={styles.input}
                 />
                 <Pressable
@@ -299,10 +300,10 @@ export default function RegisterScreen() {
             {/* Submit Button */}
             <Pressable
               onPress={handleRegister}
-              disabled={isSubmitting || !fullName || !email || !password}
+              disabled={isSubmitting || isGoogleLoading || !fullName || !email || !password}
               style={({ pressed }) => [
                 styles.primaryButton,
-                (isSubmitting || !fullName || !email || !password) && styles.buttonDisabled,
+                (isSubmitting || isGoogleLoading || !fullName || !email || !password) && styles.buttonDisabled,
                 pressed && styles.buttonPressed,
               ]}
               accessibilityRole="button"
@@ -315,10 +316,12 @@ export default function RegisterScreen() {
             </Pressable>
 
             {/* Social Auth */}
+            {errorMessage ? <Text accessibilityRole="alert" style={styles.fieldError}>{errorMessage}</Text> : null}
+
             <SocialAuthButtons
-              onGooglePress={() => Alert.alert('Google Sign Up', 'Connecting with Google...')}
-              onApplePress={() => Alert.alert('Apple Sign Up', 'Apple Sign Up is coming soon.')}
-              onGithubPress={() => Alert.alert('GitHub Sign Up', 'GitHub Sign Up is coming soon.')}
+              onGooglePress={handleGoogleSignUp}
+              isGoogleLoading={isGoogleLoading}
+              disabled={isSubmitting}
               dividerText="or sign up with"
             />
           </View>
@@ -327,8 +330,8 @@ export default function RegisterScreen() {
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>Already have an account?</Text>
             <Link href="/(auth)/login" asChild>
-              <Pressable disabled={isSubmitting}>
-                <Text style={[styles.loginLink, isSubmitting && styles.linkDisabled]}>
+              <Pressable disabled={isSubmitting || isGoogleLoading}>
+                <Text style={[styles.loginLink, (isSubmitting || isGoogleLoading) && styles.linkDisabled]}>
                   Login
                 </Text>
               </Pressable>

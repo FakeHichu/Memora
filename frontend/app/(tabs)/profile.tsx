@@ -1,7 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { router } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { radius, spacing, typography, layout, borders } from '@/constants/theme';
 import { useAppTheme } from '@/providers/ThemeProvider';
@@ -16,11 +16,17 @@ import { Avatar } from '@/components/ui/Avatar';
 import { useUnifiedCircle } from '@/contexts/CircleContext';
 import { IconButton } from '@/components/ui/IconButton';
 
+const DEFAULT_PROFILE_PHOTOS = [
+  { id: 'p1', uri: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=600&auto=format&fit=crop', caption: 'Campus Quad' },
+  { id: 'p2', uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=600&auto=format&fit=crop', caption: 'Classroom vibes' },
+  { id: 'p3', uri: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600&auto=format&fit=crop', caption: 'Study group' },
+];
+
 export default function ProfileScreen() {
   const { colors, mode } = useAppTheme();
   const styles = createStyles(colors);
   const { session, isLoading: isAuthLoading } = useAuth();
-  const { circles } = useUnifiedCircle();
+  const { circles, refreshCircles } = useUnifiedCircle();
 
   const [photoCount, setPhotoCount] = useState(0);
   const [reactionCount, setReactionCount] = useState(0);
@@ -33,46 +39,57 @@ export default function ProfileScreen() {
     avatar_path?: string | null;
   } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadData = useCallback(async () => {
+    // Force refresh circles from backend
+    await refreshCircles();
+    
+    // Load local photos
+    try {
+      const posts = await getLocalPhotoPosts();
+      const visiblePosts = posts.filter((p) => !p.isArchived);
+      setProfilePosts(visiblePosts);
+      setPhotoCount(visiblePosts.length);
+      const totalReactions = posts.reduce((sum, p) => {
+        return sum + Object.values(p.reactions || {}).reduce((s, v) => s + (v as number), 0);
+      }, 0);
+      setReactionCount(totalReactions);
+    } catch {}
+
+    // Load Supabase profile
+    if (supabase && session?.user?.id) {
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', session.user.id)
+          .maybeSingle();
+        if (!error && data) {
+          setSupabaseProfile(data);
+        }
+      } catch {}
+    }
+  }, [session, refreshCircles]);
 
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
       async function fetchData() {
         setIsLoading(true);
-        // Load local photos
-        try {
-          const posts = await getLocalPhotoPosts();
-          if (isActive) {
-            const visiblePosts = posts.filter((p) => !p.isArchived);
-            setProfilePosts(visiblePosts);
-            setPhotoCount(visiblePosts.length);
-            const totalReactions = posts.reduce((sum, p) => {
-              return sum + Object.values(p.reactions || {}).reduce((s, v) => s + (v as number), 0);
-            }, 0);
-            setReactionCount(totalReactions);
-          }
-        } catch {}
-
-        // Load Supabase profile
-        if (supabase && session?.user?.id) {
-          try {
-            const { data, error } = await supabase
-              .from('profiles')
-              .select('*')
-              .eq('id', session.user.id)
-              .maybeSingle();
-            if (!error && data && isActive) {
-              setSupabaseProfile(data);
-            }
-          } catch {}
-        }
-
+        await loadData();
         if (isActive) setIsLoading(false);
       }
       fetchData();
       return () => { isActive = false; };
-    }, [session, isAuthLoading]),
+    }, [loadData]),
   );
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await loadData();
+    setIsRefreshing(false);
+  };
 
   const isSignedIn = Boolean(session?.user);
   const displayName =
@@ -108,7 +125,17 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <BackgroundPattern opacity={0.025} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView 
+        contentContainerStyle={styles.content} 
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.accent}
+          />
+        }
+      >
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Profile</Text>
@@ -168,9 +195,9 @@ export default function ProfileScreen() {
 
         <View style={styles.memoryGridSection}>
           <Text style={styles.gridTitle}>Memories</Text>
-          {profilePosts.length ? (
+          {profilePosts.length > 0 ? (
             <View style={styles.memoryGrid}>
-              {profilePosts.slice(0, 18).map((post) => (
+              {profilePosts.slice(0, 18).map((post: any) => (
                 <Pressable
                   key={post.id}
                   style={styles.memoryTile}
@@ -183,7 +210,7 @@ export default function ProfileScreen() {
               ))}
             </View>
           ) : (
-            <Text style={styles.emptyMemories}>Your shared memories will appear here.</Text>
+            <Text style={styles.emptyMemories}>Your shared memories will appear here. Pull to refresh!</Text>
           )}
         </View>
 
@@ -285,12 +312,13 @@ function createStyles(colors: ThemeColors) {
     },
     editProfileBtn: {
       alignSelf: 'stretch',
-      paddingVertical: spacing.sm,
+      paddingVertical: 10,
       alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderRadius: radius.md,
-      borderWidth: borders.thin,
+      backgroundColor: colors.surface1,
+      borderRadius: 999,
+      borderWidth: 1,
       borderColor: colors.borderSoft,
+      marginTop: 4,
     },
     editProfileBtnText: {
       ...typography.sans.callout,
@@ -324,46 +352,6 @@ function createStyles(colors: ThemeColors) {
       color: colors.textMuted,
       textAlign: 'center',
       paddingVertical: spacing.xl,
-    },
-    themeRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm,
-    },
-    themeLabel: {
-      ...typography.sans.callout,
-      color: colors.textPrimary,
-      fontWeight: '600',
-    },
-    themeOptions: {
-      flexDirection: 'row',
-      gap: spacing.xs,
-    },
-    themePill: {
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.xs,
-      borderRadius: radius.round,
-      borderWidth: borders.thin,
-      borderColor: colors.borderSoft,
-      backgroundColor: colors.surface,
-    },
-    themePillActive: {
-      backgroundColor: colors.accent,
-      borderColor: colors.accent,
-    },
-    themePillText: {
-      ...typography.sans.caption,
-      color: colors.textSecondary,
-      fontWeight: '600',
-    },
-    themePillTextActive: {
-      color: colors.textOnPrimary,
-      fontWeight: '700',
-    },
-    bottomSpacer: {
-      height: spacing.huge,
     },
   });
 }

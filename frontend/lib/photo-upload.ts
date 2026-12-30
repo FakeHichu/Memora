@@ -1,41 +1,31 @@
-import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { supabase } from '@/lib/supabase/client';
-import { publishLocalPhoto, type MemoryCategory } from '@/lib/photo-draft';
+import { getBackendUrl } from '@/lib/api-config';
+import type { MemoryCategory } from '@/lib/photo-draft';
 
-export function getBackendUrl(): string {
-  const configured = Constants.expoConfig?.extra?.backendUrl;
-  if (Platform.OS === 'web') {
-    return 'http://localhost:4000';
-  }
-  return configured || (Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000');
-}
+export { getBackendUrl };
+
+const STORAGE_BUCKET = 'class-photos';
+const SIGNED_URL_EXPIRY_SECONDS = 3600; // 1 hour
 
 /**
  * Fetch with configurable timeout using AbortController.
- * Prevents OS TCP hang (30-60s) when backend is offline or unreachable from mobile device.
+ * Prevents OS TCP hang when backend is offline or unreachable from mobile device.
  */
 export async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs: number = 3500,
+  timeoutMs: number = 8000,
 ): Promise<Response> {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
     clearTimeout(id);
-    return res;
-  } catch (err) {
-    clearTimeout(id);
-    throw err;
   }
 }
 
-/**
- * Converts a base64 string to a Uint8Array as an emergency fallback
- */
 function base64ToUint8Array(base64: string): Uint8Array {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const clean = base64.replace(/[^A-Za-z0-9+/]/g, '');
@@ -59,100 +49,162 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
-export interface UploadResult {
+export interface StorageUploadResult {
   photoPath: string;
   downloadUrl?: string;
 }
 
+export interface UploadProgress {
+  stage: 'processing' | 'uploading' | 'creating-post' | 'complete' | 'error';
+  progress: number; // 0-100
+  message: string;
+}
+
+export interface PostMemoryResult {
+  ok: boolean;
+  postId?: string;
+  photoPath?: string;
+  downloadUrl?: string;
+  message?: string;
+}
+
+export interface UploadResult {
+  success: boolean;
+  photoPath?: string;
+  downloadUrl?: string;
+  postId?: string;
+  error?: string;
+}
+
+export interface PostMemoryOptions {
+  category?: MemoryCategory;
+  title?: string;
+  tags?: string[];
+  location?: string;
+  prompt?: string;
+  onProgress?: (progress: UploadProgress) => void;
+}
+
 /**
- * High-performance photo upload to Supabase Storage:
- * 1. Resizes to 1080px (Instagram/Snapchat quality) with 0.72 compression (150-250KB payload).
- * 2. Directly extracts ArrayBuffer natively in <15ms without slow JS base64 loops.
- * 3. Uploads directly to Supabase storage bucket 'class-photos'.
- * 4. Falls back to backend endpoint with strict 3.5s timeout if direct upload fails.
+ * Best-effort cleanup of an uploaded storage object if database persistence fails.
+ */
+async function cleanupUploadedObject(photoPath: string): Promise<void> {
+  if (!supabase || !photoPath) return;
+  try {
+    const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([photoPath]);
+    if (error) {
+      console.warn('Orphaned storage object cleanup failed:', photoPath, error.message);
+    }
+  } catch (err) {
+    console.warn(
+      'Orphaned storage object cleanup threw:',
+      photoPath,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+/**
+ * Uploads an image to the private 'class-photos' bucket as JPEG
+ * (matching database/migrations/003_daily_photo_storage_policies.sql).
+ *
+ * Returns null if both direct Supabase Storage upload and backend upload fail.
  */
 export async function uploadCirclePhoto(
   localUri: string,
   classId: string,
   userId: string,
   accessToken: string,
-): Promise<UploadResult | null> {
+): Promise<StorageUploadResult | null> {
   const timestamp = Date.now();
   const filePath = `${classId}/${userId}/${timestamp}.jpg`;
   const backendUrl = getBackendUrl();
 
-  // 1. Fast image optimization: 1080px width, 0.72 quality (~200KB payload, takes ~50ms)
   let manipulatedUri = localUri;
   let base64Fallback: string | undefined;
 
+  // 1. Resize and compress as JPEG to match bucket allowed_mime_types
   try {
     const manipulated = await manipulateAsync(
       localUri,
       [{ resize: { width: 1080 } }],
-      { compress: 0.72, format: SaveFormat.JPEG, base64: false },
+      { compress: 0.85, format: SaveFormat.JPEG, base64: false },
     );
     manipulatedUri = manipulated.uri;
   } catch (err) {
-    console.warn('Image compression skipped, using original uri:', err);
+    console.warn('Initial image manipulation failed, attempting fallback:', err);
+    try {
+      const manipulated = await manipulateAsync(
+        localUri,
+        [],
+        { compress: 0.9, format: SaveFormat.JPEG, base64: false },
+      );
+      manipulatedUri = manipulated.uri;
+    } catch {
+      // Keep original URI as last resort for reading
+    }
   }
 
-  // 2. Read native binary buffer directly (0ms JS thread stall)
+  // 2. Read binary buffer
   let binaryBuffer: ArrayBuffer | Uint8Array | null = null;
   try {
     const fileRes = await fetch(manipulatedUri);
     binaryBuffer = await fileRes.arrayBuffer();
   } catch {
-    // If native fetch doesn't support local URI arrayBuffer, manipulate with base64
     try {
       const fallbackManip = await manipulateAsync(
         manipulatedUri,
         [],
-        { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+        { compress: 0.85, format: SaveFormat.JPEG, base64: true },
       );
       if (fallbackManip.base64) {
         base64Fallback = fallbackManip.base64;
         binaryBuffer = base64ToUint8Array(fallbackManip.base64);
       }
-    } catch {}
-  }
-
-  // 3. Try direct Supabase storage upload first
-  if (supabase && binaryBuffer) {
-    try {
-      const { data, error } = await supabase.storage
-        .from('class-photos')
-        .upload(filePath, binaryBuffer, {
-          contentType: 'image/jpeg',
-          upsert: true,
-        });
-
-      if (!error && data) {
-        let downloadUrl = filePath;
-        const { data: signedData } = await supabase.storage
-          .from('class-photos')
-          .createSignedUrl(filePath, 86400 * 7);
-        if (signedData?.signedUrl) {
-          downloadUrl = signedData.signedUrl;
-        }
-        return { photoPath: data.path || filePath, downloadUrl };
-      }
     } catch {
-      // Fall through to backend upload endpoint
+      // Handled below
     }
   }
 
-  // 4. Fallback: Upload via backend service role with fast 3.5s timeout
+  // 3. Direct Supabase Storage upload (enforced by Storage RLS)
+  if (supabase && binaryBuffer) {
+    try {
+      const { data, error } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(filePath, binaryBuffer, {
+          contentType: 'image/jpeg',
+          upsert: false,
+        });
+
+      if (!error && data) {
+        const uploadedPath = data.path || filePath;
+        let downloadUrl: string | undefined;
+        const { data: signedData } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .createSignedUrl(uploadedPath, SIGNED_URL_EXPIRY_SECONDS);
+        if (signedData?.signedUrl) {
+          downloadUrl = signedData.signedUrl;
+        }
+        return { photoPath: uploadedPath, downloadUrl };
+      }
+
+      console.warn('Supabase storage upload error:', error?.message ?? error);
+    } catch (err) {
+      console.warn('Direct Supabase upload failed, trying backend:', err);
+    }
+  }
+
+  // 4. Fallback: authenticated backend upload (backend verifies class membership)
   if (base64Fallback || binaryBuffer) {
     try {
-      // If we don't have base64 string yet, get it
       let base64ToSend = base64Fallback;
       if (!base64ToSend) {
-        const base64Manip = await manipulateAsync(
+        const b64Res = await manipulateAsync(
           manipulatedUri,
           [],
-          { compress: 0.72, format: SaveFormat.JPEG, base64: true },
+          { compress: 0.85, format: SaveFormat.JPEG, base64: true },
         );
-        base64ToSend = base64Manip.base64;
+        base64ToSend = b64Res.base64;
       }
 
       if (base64ToSend) {
@@ -170,49 +222,57 @@ export async function uploadCirclePhoto(
               contentType: 'image/jpeg',
             }),
           },
-          3500,
+          10000,
         );
 
         if (response.ok) {
           const resJson = await response.json();
-          return {
-            photoPath: resJson.photoPath || filePath,
-            downloadUrl: resJson.downloadUrl,
-          };
+          if (resJson?.photoPath) {
+            return {
+              photoPath: resJson.photoPath,
+              downloadUrl: resJson.downloadUrl,
+            };
+          }
+        } else {
+          const errText = await response.text().catch(() => 'unknown error');
+          console.warn('Backend upload failed:', response.status, errText);
         }
       }
-    } catch {
-      // Backend timed out or failed
+    } catch (err) {
+      console.warn('Backend upload timed out or failed:', err);
     }
   }
 
   return null;
 }
 
-export interface PostMemoryOptions {
-  category?: MemoryCategory;
-  title?: string;
-  tags?: string[];
-  location?: string;
-  prompt?: string;
-}
-
 /**
- * Full flow: Uploads image to circle storage and creates the post inside the circle.
- * High-speed pipeline:
- * 1. Uploads compressed binary in < 500ms.
- * 2. Attempts direct Supabase database insert into 'daily_posts' (instant, skips backend hop).
- * 3. Falls back to backend API with 3.5s timeout.
- * 4. Always records locally so user sees immediate results.
+ * Canonical Circle photo-sharing flow.
+ *
+ * Guarantees:
+ * - Requires an authenticated Supabase session.
+ * - Uploads to the private 'class-photos' bucket (protected by Storage RLS / backend membership check).
+ * - Writes one authoritative record to 'daily_posts' (updating today's post if the user already posted today in this Circle).
+ * - Returns ok: true ONLY after BOTH Storage upload AND database write succeed.
+ * - Cleans up the newly uploaded Storage object on database failure.
+ * - Never writes a duplicate local feed post and never fakes success with a local fallback.
  */
 export async function postMemoryToCircle(
   classId: string,
   localUri: string,
   caption: string,
   options: PostMemoryOptions = {},
-): Promise<{ ok: boolean; message?: string }> {
+): Promise<PostMemoryResult> {
+  const { onProgress } = options;
+
+  if (!classId) {
+    onProgress?.({ stage: 'error', progress: 0, message: 'No active circle selected.' });
+    return { ok: false, message: 'No active circle selected.' };
+  }
+
   if (!supabase) {
-    throw new Error('Supabase client is not available.');
+    onProgress?.({ stage: 'error', progress: 0, message: 'Supabase is not configured.' });
+    return { ok: false, message: 'Supabase is not configured.' };
   }
 
   const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
@@ -220,20 +280,40 @@ export async function postMemoryToCircle(
   const userId = session?.user?.id;
 
   if (sessionErr || !session || !userId) {
-    // If not signed in to Supabase, save locally
-    await publishLocalPhoto(
-      localUri,
-      caption.trim() || 'Memory',
-      options.prompt,
-      options.category || 'General',
-      options.title,
-      options.tags,
-      options.location,
-    );
-    return { ok: true };
+    onProgress?.({
+      stage: 'error',
+      progress: 0,
+      message: 'Please sign in to share photos with your circle.',
+    });
+    return {
+      ok: false,
+      message: 'Please sign in to share photos with your circle.',
+    };
   }
 
-  // 1. Upload photo to circle storage
+  // Verify Circle membership before uploading binary
+  try {
+    const { data: membership, error: memberErr } = await supabase
+      .from('class_members')
+      .select('id')
+      .eq('class_id', classId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (memberErr) {
+      console.warn('Membership pre-check warning:', memberErr.message);
+    } else if (!membership) {
+      const message = 'You must be a member of this circle to upload photos.';
+      onProgress?.({ stage: 'error', progress: 0, message });
+      return { ok: false, message };
+    }
+  } catch (err) {
+    console.warn('Membership pre-check error:', err);
+  }
+
+  // Stage 1: Upload photo to private Storage bucket
+  onProgress?.({ stage: 'uploading', progress: 40, message: 'Uploading photo...' });
+
   const uploadResult = await uploadCirclePhoto(
     localUri,
     classId,
@@ -241,72 +321,77 @@ export async function postMemoryToCircle(
     session.access_token,
   );
 
-  // If upload succeeded, try direct Supabase database insert first (instant!)
-  const photoPath = uploadResult?.photoPath || localUri;
-  const todayDate = new Date().toISOString().slice(0, 10).split('T')[0];
+  if (!uploadResult?.photoPath) {
+    const message = 'Failed to upload photo to circle storage. Please check your connection and try again.';
+    onProgress?.({ stage: 'error', progress: 0, message });
+    return { ok: false, message };
+  }
 
-  if (uploadResult?.photoPath) {
-    try {
-      // Check if user already posted in this class today
-      const { data: existingPost } = await supabase
+  const photoPath = uploadResult.photoPath;
+  const trimmedCaption = caption.trim() || null;
+  const todayDate = new Date().toISOString().slice(0, 10);
+
+  // Stage 2: Persist single authoritative post record in 'daily_posts'
+  onProgress?.({ stage: 'creating-post', progress: 80, message: 'Saving memory...' });
+
+  let postId: string | undefined;
+  let dbErrorMessage: string | undefined;
+
+  try {
+    const { data: existingPost, error: existingErr } = await supabase
+      .from('daily_posts')
+      .select('id')
+      .eq('class_id', classId)
+      .eq('user_id', userId)
+      .eq('post_date', todayDate)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (existingErr) {
+      dbErrorMessage = existingErr.message;
+    } else if (existingPost) {
+      const { data: updatedPost, error: updateErr } = await supabase
         .from('daily_posts')
+        .update({
+          photo_path: photoPath,
+          caption: trimmedCaption,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existingPost.id)
         .select('id')
-        .eq('class_id', classId)
-        .eq('user_id', userId)
-        .eq('post_date', todayDate)
-        .is('deleted_at', null)
-        .maybeSingle();
+        .single();
 
-      if (existingPost) {
-        const { error: updateErr } = await supabase
-          .from('daily_posts')
-          .update({
-            photo_path: photoPath,
-            caption: caption.trim() || null,
-          })
-          .eq('id', existingPost.id);
-
-        if (!updateErr) {
-          await publishLocalPhoto(
-            localUri,
-            caption.trim() || 'Circle Memory',
-            options.prompt,
-            options.category || 'General',
-            options.title,
-            options.tags,
-            options.location,
-          );
-          return { ok: true };
-        }
+      if (!updateErr && updatedPost?.id) {
+        postId = updatedPost.id;
       } else {
-        const { error: insertErr } = await supabase
-          .from('daily_posts')
-          .insert({
-            class_id: classId,
-            user_id: userId,
-            photo_path: photoPath,
-            post_date: todayDate,
-            caption: caption.trim() || null,
-          });
-
-        if (!insertErr) {
-          await publishLocalPhoto(
-            localUri,
-            caption.trim() || 'Circle Memory',
-            options.prompt,
-            options.category || 'General',
-            options.title,
-            options.tags,
-            options.location,
-          );
-          return { ok: true };
-        }
+        dbErrorMessage = updateErr?.message;
       }
-    } catch (dbErr) {
-      console.warn('Direct Supabase insert failed, trying backend endpoint:', dbErr);
-    }
+    } else {
+      const { data: insertedPost, error: insertErr } = await supabase
+        .from('daily_posts')
+        .insert({
+          class_id: classId,
+          user_id: userId,
+          photo_path: photoPath,
+          post_date: todayDate,
+          caption: trimmedCaption,
+        })
+        .select('id')
+        .single();
 
-    // 2. Fallback to backend with 3.5s timeout
+      if (!insertErr && insertedPost?.id) {
+        postId = insertedPost.id;
+      } else {
+        dbErrorMessage = insertErr?.message;
+      }
+    }
+  } catch (dbErr) {
+    dbErrorMessage = dbErr instanceof Error ? dbErr.message : String(dbErr);
+    console.warn('Direct Supabase DB write failed, trying backend:', dbErrorMessage);
+  }
+
+  // Fallback to backend API if direct DB write failed
+  if (!postId) {
     const backendUrl = getBackendUrl();
     try {
       const postRes = await fetchWithTimeout(
@@ -319,51 +404,74 @@ export async function postMemoryToCircle(
           },
           body: JSON.stringify({
             classId,
-            photoPath: uploadResult.photoPath,
-            caption: caption.trim() || undefined,
+            photoPath,
+            caption: trimmedCaption || undefined,
           }),
         },
-        3500,
+        8000,
       );
 
-      if (postRes.status === 409) {
-        const errorData = await postRes.json().catch(() => ({}));
-        return {
-          ok: false,
-          message: errorData.message || 'You have already posted in this circle today.',
-        };
-      }
-
       if (postRes.ok) {
-        await publishLocalPhoto(
-          localUri,
-          caption.trim() || 'Circle Memory',
-          options.prompt,
-          options.category || 'General',
-          options.title,
-          options.tags,
-          options.location,
-        );
-        return { ok: true };
+        const postJson = await postRes.json().catch(() => ({}));
+        if (postJson?.post?.id) {
+          postId = postJson.post.id;
+        }
+      } else {
+        const errorData = await postRes.json().catch(() => ({}));
+        dbErrorMessage =
+          errorData?.message || `Failed to save memory (HTTP ${postRes.status}).`;
       }
-    } catch {
-      // Backend timed out or failed
+    } catch (fetchErr) {
+      dbErrorMessage =
+        fetchErr instanceof Error
+          ? fetchErr.message
+          : 'Backend request failed while saving memory.';
     }
   }
 
-  // 3. Fallback: Local draft save (ensures post is never lost and UI updates instantly)
-  try {
-    await publishLocalPhoto(
-      localUri,
-      caption.trim() || 'Circle Memory',
-      options.prompt,
-      options.category || 'General',
-      options.title,
-      options.tags,
-      options.location,
-    );
-    return { ok: true };
-  } catch {
-    return { ok: false, message: 'Could not save memory.' };
+  if (!postId) {
+    // Clean up orphaned object so storage doesn't accumulate unreferenced files
+    await cleanupUploadedObject(photoPath);
+    const message = dbErrorMessage || 'Could not save your memory to the circle. Please try again.';
+    onProgress?.({ stage: 'error', progress: 0, message });
+    return { ok: false, message };
   }
+
+  onProgress?.({ stage: 'complete', progress: 100, message: 'Memory shared with circle!' });
+
+  return {
+    ok: true,
+    postId,
+    photoPath,
+    downloadUrl: uploadResult.downloadUrl,
+  };
+}
+
+/**
+ * Progress-aware adapter for components migrating from the removed photo-upload-v2 module.
+ * Delegates directly to the canonical postMemoryToCircle pipeline.
+ */
+export async function uploadPhotoToCircle(
+  localUri: string,
+  circleId: string,
+  caption: string,
+  onProgress?: (progress: UploadProgress) => void,
+): Promise<UploadResult> {
+  onProgress?.({ stage: 'processing', progress: 15, message: 'Preparing photo...' });
+
+  const result = await postMemoryToCircle(circleId, localUri, caption, { onProgress });
+
+  if (!result.ok) {
+    return {
+      success: false,
+      error: result.message || 'Upload failed',
+    };
+  }
+
+  return {
+    success: true,
+    photoPath: result.photoPath,
+    downloadUrl: result.downloadUrl,
+    postId: result.postId,
+  };
 }

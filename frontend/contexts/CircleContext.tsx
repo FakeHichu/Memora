@@ -58,6 +58,7 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
   const [circles, setCircles] = useState<UnifiedCircle[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const refreshCircles = useCallback(async () => {
     setIsLoading(true);
@@ -71,7 +72,11 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
       if (cached) {
         try {
           const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) fetchedCircles = parsed;
+          if (Array.isArray(parsed)) {
+            fetchedCircles = parsed;
+            // Set cached data immediately for fast UI
+            setCircles(parsed);
+          }
         } catch {}
       }
 
@@ -89,7 +94,7 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
                   Authorization: `Bearer ${sessionData.session.access_token}`,
                 },
               },
-              2500,
+              5000, // Increased timeout to 5s
             );
             
             if (response.ok) {
@@ -97,11 +102,31 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
               if (Array.isArray(result.classes)) {
                 fetchedCircles = result.classes.map(classRecordToUnifiedCircle);
                 await AsyncStorage.setItem(CIRCLES_CACHE_KEY, JSON.stringify(fetchedCircles));
+                setCircles(fetchedCircles);
+              }
+            } else {
+              console.warn('Backend returned non-ok status:', response.status);
+              // Keep using cached data if backend fails
+              if (fetchedCircles.length === 0 && cached) {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed)) fetchedCircles = parsed;
               }
             }
           } catch (err) {
             console.warn('Failed to fetch circles from backend:', err);
+            // Keep using cached data if fetch fails
+            if (fetchedCircles.length === 0 && cached) {
+              try {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed)) fetchedCircles = parsed;
+              } catch {}
+            }
           }
+        } else {
+          // No session - clear circles
+          fetchedCircles = [];
+          await AsyncStorage.removeItem(CIRCLES_CACHE_KEY);
+          await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
         }
       }
 
@@ -119,41 +144,64 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
         await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
       }
     } catch (err) {
+      console.error('Error refreshing circles:', err);
       setError(err instanceof Error ? err.message : 'Failed to load circles');
     } finally {
       setIsLoading(false);
     }
   }, []);
 
+  const clearCircleCache = useCallback(async () => {
+    await AsyncStorage.removeItem(CIRCLES_CACHE_KEY);
+    await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
+    setCircles([]);
+    setActiveCircle(null);
+  }, []);
+
   useEffect(() => {
+    if (!supabase) {
+      setIsLoading(false);
+      return;
+    }
+
+    let isActive = true;
+
+    // Set up auth state listener
+    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!isActive) return;
+      
+      const newUserId = session?.user?.id || null;
+      
+      // If user changed (login, logout, or different user)
+      if (newUserId !== currentUserId) {
+        setCurrentUserId(newUserId);
+        
+        if (!newUserId) {
+          // User logged out - clear everything
+          console.log('User logged out, clearing circle data');
+          await clearCircleCache();
+        } else {
+          // User logged in or switched - refresh data
+          console.log('User logged in, refreshing circle data');
+          await refreshCircles();
+        }
+      }
+    });
+
+    // Initial load
     refreshCircles();
-  }, [refreshCircles]);
+
+    return () => {
+      isActive = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []); // Empty deps - only run once on mount
 
   const selectCircle = useCallback(async (circleId: string) => {
     const matched = circles.find((c) => c.id === circleId);
     if (matched) {
       setActiveCircle(matched);
       await AsyncStorage.setItem(ACTIVE_CIRCLE_KEY, circleId);
-      
-      // Also notify backend
-      if (supabase) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session) {
-          const backendUrl = getBackendUrl();
-          try {
-            await fetch(`${backendUrl}/api/circles/active`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${sessionData.session.access_token}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ circleId }),
-            });
-          } catch {
-            // Non-fatal
-          }
-        }
-      }
     }
   }, [circles]);
 
@@ -254,13 +302,6 @@ export function CircleProvider({ children }: { children: React.ReactNode }) {
       };
     }
   }, [refreshCircles, selectCircle]);
-
-  const clearCircleCache = useCallback(async () => {
-    await AsyncStorage.removeItem(CIRCLES_CACHE_KEY);
-    await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
-    setCircles([]);
-    setActiveCircle(null);
-  }, []);
 
   const leaveCircle = useCallback(async (
     circleId: string,

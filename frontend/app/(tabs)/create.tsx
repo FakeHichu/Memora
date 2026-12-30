@@ -88,17 +88,13 @@ export default function CreateScreen() {
     setIsUploading(true);
     try {
       if (activeCircle?.id) {
-        try {
-          await postMemoryToCircle(activeCircle.id, photoUri, caption.trim());
-        } catch {
-          // Fallback to local
-          await publishLocalPhoto(
-            photoUri,
-            caption.trim() || 'Circle Memory',
-            undefined,
-            'General',
-            caption.trim() || 'Circle Memory'
-          );
+        const result = await postMemoryToCircle(activeCircle.id, photoUri, caption.trim());
+        if (!result.ok) {
+          showToast({
+            message: result.message || 'Could not share memory with circle. Please try again.',
+            variant: 'error',
+          });
+          return;
         }
       } else {
         await publishLocalPhoto(
@@ -435,7 +431,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     shareButton: {
       width: '100%',
       height: 52,
-      borderRadius: 14,
+      borderRadius: 999,
       backgroundColor: colors.accent,
       alignItems: 'center',
       justifyContent: 'center',

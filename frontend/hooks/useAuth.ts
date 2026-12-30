@@ -2,43 +2,68 @@ import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/lib/supabase/client';
-import { signInWithGoogle as authSignInWithGoogle } from '@/lib/supabase/auth';
+import {
+  signInWithGoogle as authSignInWithGoogle,
+  signUpWithEmail as authSignUpWithEmail,
+} from '@/lib/supabase/auth';
 
 const rememberMeStorageKey = 'memora.remember_me.v1';
 
 export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(!!supabase);
-  const [rememberMe, setRememberMe] = useState<boolean>(false);
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
 
   useEffect(() => {
     if (!supabase) {
       return;
     }
 
+    const client = supabase;
     let isActive = true;
+    let receivedFreshSignIn = false;
 
-    supabase.auth.getSession().then(({ data }) => {
+    const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!isActive) return;
-      setSession(data.session);
-      setIsLoading(false);
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!isActive) return;
+      if (event === 'SIGNED_IN') {
+        receivedFreshSignIn = true;
+      }
       setSession(nextSession);
     });
 
-    AsyncStorage.getItem(rememberMeStorageKey).then((storedValue) => {
-      if (!isActive) return;
-      if (storedValue === 'true') {
-        setRememberMe(true);
-      } else if (storedValue === 'false') {
-        setRememberMe(false);
-      } else {
-        setRememberMe(true);
+    const initializeAuth = async () => {
+      try {
+        const storedRememberMe = await AsyncStorage.getItem(rememberMeStorageKey).catch(
+          () => null,
+        );
+        const shouldRemember = storedRememberMe !== 'false'; // Default to true
+
+        if (!isActive) return;
+        setRememberMe(shouldRemember);
+
+        // Do not wipe a session that was just established by an in-progress OAuth flow
+        if (!shouldRemember && !receivedFreshSignIn) {
+          await client.auth.signOut().catch(() => undefined);
+          if (!isActive) return;
+          setSession(null);
+          return;
+        }
+
+        const { data } = await client.auth.getSession();
+        if (!isActive) return;
+        setSession(data.session);
+      } catch {
+        if (isActive) {
+          setSession(null);
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
       }
-    });
+    };
+
+    initializeAuth();
 
     return () => {
       isActive = false;
@@ -54,20 +79,18 @@ export function useAuth() {
   const signInWithEmail = async (email: string, password: string) => {
     const supa = supabase!;
     const { data, error } = await supa.auth.signInWithPassword({ email, password });
+
+    if (!error && data.session) {
+      await AsyncStorage.setItem(rememberMeStorageKey, rememberMe.toString()).catch(
+        () => undefined,
+      );
+    }
+
     return { data, error };
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName?: string) => {
-    const supa = supabase!;
-    const { data, error } = await supa.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { display_name: displayName },
-        emailRedirectTo: 'http://localhost'
-      },
-    });
-    return { data, error };
+    return authSignUpWithEmail(email, password, displayName);
   };
 
   const signInWithGoogle = async () => {
@@ -78,6 +101,11 @@ export function useAuth() {
     const supa = supabase!;
     const { error } = await supa.auth.signOut();
     setSession(null);
+
+    if (!rememberMe) {
+      await AsyncStorage.removeItem(rememberMeStorageKey).catch(() => undefined);
+    }
+
     return { error };
   };
 
