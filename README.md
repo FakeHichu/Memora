@@ -1,125 +1,91 @@
+<div align="center">
+
+<img src="docs/images/cat-happy.svg" width="140" alt="Memora's black cat, smiling, with a camera around its neck">
+
 # Memora
 
-A private photo app for one class. Everyone adds a photo a day, and only people in the circle can see them.
+**One photo a day, shared only with your class.**
 
-Expo and React Native on the front, Express behind it, Supabase for sign-in, database and photo storage.
+</div>
 
-## Set up
+Memora is a private photo app for a class or a group of friends. Everyone adds one photo a day. Over a term, those small moments become an album you made together.
 
-You need Node.js 22.6 or newer and a Supabase project.
+There are no followers and no strangers. Only people in your circle can see its photos.
 
-1. Install everything from the repository root:
+<div align="center">
+<img src="docs/images/home.png" width="23%" alt="Home, with today's idea, a throwback and the latest photo">
+<img src="docs/images/create.png" width="23%" alt="Add a photo, with an idea for the day">
+<img src="docs/images/recap.png" width="23%" alt="A monthly recap with printed photos fanned out">
+<img src="docs/images/guess.png" width="23%" alt="The Who took this game">
 
-   ```bash
-   npm install
-   npm run setup
-   ```
+<sub>Screens with sample pictures and names.</sub>
+</div>
 
-2. Run every file in `database/migrations` in the Supabase SQL editor, in order from 001 to 010. Do not skip 009, which turns on row level security.
+## Start in three steps
 
-3. Copy the example settings and fill them in:
+1. **Create an account** with your email or Google.
+2. **Join your class** with its invite code. If your class is not on Memora yet, create a circle and share the code it gives you.
+3. **Add today's photo.** Tap the **+** button, pick a picture, and write a caption if you like.
 
-   ```bash
-   cp backend/.env.example backend/.env
-   cp frontend/.env.example frontend/.env
-   ```
+Just want to look around? Choose **Use without an account**. Your photos then stay on your device.
 
-   | File | Value | What it is |
-   | --- | --- | --- |
-   | `backend/.env` | `SUPABASE_URL` | Your project address |
-   | `backend/.env` | `SUPABASE_SERVICE_ROLE_KEY` | Secret. Only the backend may hold it |
-   | `frontend/.env` | `EXPO_PUBLIC_SUPABASE_URL` | Your project address |
-   | `frontend/.env` | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | The public key |
-   | `frontend/.env` | `EXPO_PUBLIC_BACKEND_URL` | `http://localhost:4000`, or your computer's network address when testing on a phone |
+## What you can do
 
-   Never commit `.env` files. The Android emulator cannot see `localhost`, so the app swaps in `10.0.2.2` for you.
+### Every day
 
-4. Start the API and the app together:
+- **Share one photo.** If you change your mind, a second photo that day replaces the first.
+- **Get an idea.** Memora suggests something to photograph, such as what's on your desk. Use it or ignore it.
+- **Send a heart.** Double tap any photo. You can comment too.
+- **See who has posted.** Home shows who has added a photo today.
+- **Set a reminder.** Choose 1 pm, 5 pm or 8 pm in settings. It stays off until you turn it on.
 
-   ```bash
-   npm run dev
-   ```
+### Look back
 
-   The API runs on port 4000. The app opens in the browser. For a phone or emulator, run `npm run android` or `npm run ios` in `frontend`.
+- **Throwbacks** bring up photos from this day a week, a month or a year ago.
+- **Calendar** shows your circle's photos day by day.
+- **Monthly recap** plays the month's most loved photos, one after another.
+- **Memories** keeps all your own photos in one place, with search.
 
-## Commands
+### Just for fun
 
-Run these from the root.
+**Who took this?** shows a photo up close and slowly zooms out while you guess which classmate took it. Only you see your score.
 
-| Command | Does |
-| --- | --- |
-| `npm run dev` | Starts the API and the web app |
-| `npm run check` | Types, lint and tests. Run before every commit |
-| `npm run build:backend` | Builds the API |
+## Meet the cat
 
-## What it does
+<img src="docs/images/cat-asleep.svg" width="110" align="right" alt="The cat, curled up asleep">
 
-- **Home** shows the active circle's photos. Tap to open, double tap to heart.
-- **Today's idea** suggests something to photograph. It is the same for everyone and can be ignored.
-- **Throwback** on Home brings back photos from this day a week, month or year ago.
-- **Calendar** shows the circle's photos day by day.
-- **Monthly recap** plays a month's totals and its 12 most hearted photos.
-- **Who took this?** is a guessing game with recent photos. Scores are not saved.
-- **Daily reminder** is off until someone turns it on in settings. Phones only.
-- **Circle** holds the invite code, all photos, members, and switching, joining or leaving.
-- **Add photo** shares one photo a day. A second one the same day replaces the first.
-- **Memories** shows your own photos by month, with search.
-- **Profile** has your name, picture, theme and sign out.
+A small black cat lives in the app and carries the camera. It falls asleep once you have added today's photo, and covers its eyes while you type your password. Tap it and see what it does.
 
-People who are not signed in can keep photos on their device. Those are never uploaded.
+## On your Android home screen
 
-### Home screen widgets (Android)
+<img src="docs/images/widget-today.png" height="130" alt="Widget with the latest photo, who has posted today, and the cat"> <img src="docs/images/widget-cat.png" height="130" alt="Small widget with the sleeping cat">
 
-- **Memora today**: the latest photo, who has added one today, and the cat.
-- **Memora cat**: asleep once your photo for the day is in.
+- **Memora today** shows the latest photo and how many people have posted.
+- **Memora cat** shows whether your photo for the day is done.
 
-They need a new app build, because widgets do not work in Expo Go. They are listed in `frontend/app.json` and drawn in `frontend/components/widgets`.
+To add one, press and hold an empty spot on your home screen, choose **Widgets**, and look for Memora.
 
-## Structure
+## Your privacy
 
-```
-backend/src/
-  routes → controllers → services → repositories
-  middleware/         sign-in check and error handler
-  validators/         request checks (tests are in backend/tests)
-frontend/
-  app/                screens, one file per address
-  components/ui/      shared controls: Screen, Button, TextField, List, TabBar
-  components/memory/  photos: Photo, PhotoGrid, FeedPost, HeartButton
-  constants/theme.ts  every color, size, text style and spring
-  contexts/           the circles you belong to and the active one
-  hooks/              session, profile, feed, your own photos
-  lib/                API calls, uploads, device storage, dates, dialogs
-database/migrations/  SQL, applied by hand
-docs/                 product spec and longer notes
-```
+- Only members of a circle can see its photos.
+- Photos open through private links that stop working after an hour.
+- Only you can edit or delete your own photos and comments.
+- Anyone with the invite code can join, so share it only with people you trust.
 
-To change the look, edit `constants/theme.ts`. Screens hold no colors of their own. For movement, use `Touchable` for anything pressed and `SlidingPill` to mark a choice. Animations stop when the device asks for reduced motion.
+## Questions
 
-## API
+**Where can I get it?**
+Memora is not in the app stores yet. Someone comfortable with code can set it up for your class with the [development guide](docs/development.md).
 
-Every route needs `Authorization: Bearer <access_token>`, except `/api/health` and `/api/ready`.
+**Can I be in more than one circle?**
+Yes. Switch between them on the Circle page.
 
-| Method | Path | Does |
-| --- | --- | --- |
-| `GET` `POST` | `/api/classes` | List your circles, create one |
-| `POST` | `/api/classes/join` | Join with an invite code |
-| `GET` | `/api/classes/:id` | Circle details |
-| `GET` | `/api/classes/:id/members` | Members |
-| `GET` | `/api/classes/:id/feed` | The latest 50 photos, with links that last one hour. Add `from` and `to` (ISO times) for a period, or `mine=1` for your own. Both return up to 1,000 |
-| `GET` | `/api/prompts/today` | Today's idea |
-| `DELETE` | `/api/classes/:id/leave` | Leave. Owners cannot |
-| `POST` | `/api/posts/upload` | Upload a photo |
-| `POST` | `/api/posts` | Create a post |
-| `PATCH` `DELETE` | `/api/posts/:id` | Edit the caption or delete. Author only |
-| `POST` | `/api/posts/:id/reactions` | Add a reaction, or remove it if it is already there |
-| `GET` `POST` | `/api/posts/:id/comments` | Read or add comments |
-| `PATCH` `DELETE` | `/api/posts/:id/comments/:commentId` | Edit or delete your own comment |
+**Can I leave a circle?**
+Yes, from the Circle page. The person who created the circle cannot leave it.
 
-The code calls a circle a "class" in the database and API. `/api/circles` is a separate, older feature for groups inside a class, and the app does not use it.
+**When does a new day start?**
+At midnight UTC, which is 5:30 in the morning in India.
 
-## Privacy
+## For developers
 
-- The photo bucket is private. Photos open only through links that expire.
-- Row level security covers every table once migration 009 has run.
-- The backend uses the service-role key, which skips those rules, so each service checks membership itself.
+Setup, commands, project structure and the API are in the [development guide](docs/development.md).

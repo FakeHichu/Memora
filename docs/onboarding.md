@@ -164,7 +164,7 @@ src/
 
 - **Fix bug**: 
   1. Reproduce issue locally
-  2. Trace through the critical paths documented in `workflow.md`
+  2. Trace one request from a screen to the database, using the structure in `development.md`
   3. Fix at appropriate layer (repo → service → controller → middleware)
   4. Test manually or add test
 
@@ -300,8 +300,8 @@ flowchart TD
 1. Check `.env` credentials are correct
 2. Check backend console for errors
 3. Check frontend console for warnings
-4. Refer to `workflow.md` execution flows
-5. Check `code-quality.md` for known issues
+4. Refer to the routes in `development.md`
+5. Run `npm run check` from the root
 
 ---
 
@@ -374,9 +374,9 @@ Memora/
 
 1. **This documentation**: the files in `docs/`
 2. **Code comments**: Most critical functions have inline documentation
-3. **Execution flows**: `workflow.md` has them step by step
-4. **Architecture**: `workflow.md`
-5. **Known issues**: `code-quality.md` lists all documented gaps
+3. **Setup, commands and API**: `development.md`
+4. **Architecture**: the Structure section of `development.md`
+5. **Checks**: `testing-and-deployment.md`
 
 **Questions to ask when modifying**:
 
