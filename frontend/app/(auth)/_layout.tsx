@@ -1,15 +1,8 @@
 import { Stack } from 'expo-router';
 import React from 'react';
-import { StatusBar } from 'expo-status-bar';
-export default function AuthLayout() {
-  return (
-    <>
-      <StatusBar style="light" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-        }}
-      />
-    </>
-  );
+import { useAppTheme } from '@/providers/ThemeProvider';
+
+export default function Layout() {
+  const { colors } = useAppTheme();
+  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />;
 }

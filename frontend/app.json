@@ -5,7 +5,7 @@
     "scheme": "memora",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "plugins": [
       "expo-router",
@@ -20,15 +20,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0B0813",
+          "backgroundColor": "#1E1E2E",
           "image": "./assets/splash-icon.png",
           "imageWidth": 200
-        }
-      ],
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "Allow Memora to use the camera for capturing daily memories."
         }
       ],
       [
@@ -36,6 +30,37 @@
         {
           "photosPermission": "Allow Memora to access your photo library to select memories.",
           "cameraPermission": "Allow Memora to use your camera to capture memories."
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "MemoraToday",
+              "label": "Memora today",
+              "description": "Your circle's latest photo and who has added one today",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "previewImage": "./assets/widgets/today.png",
+              "updatePeriodMillis": 1800000,
+              "resizeMode": "horizontal"
+            },
+            {
+              "name": "MemoraCat",
+              "label": "Memora cat",
+              "description": "The cat sleeps once you have added today's photo",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "previewImage": "./assets/widgets/cat.png",
+              "updatePeriodMillis": 1800000,
+              "resizeMode": "none"
+            }
+          ]
         }
       ]
     ],

@@ -1,5 +1,7 @@
 # Code quality
 
+> Written before the January 2027 rebuild. Backend parts mostly still apply, but the frontend files named here are gone. The [README](../README.md) describes the current app.
+
 ## Code Quality Analysis and Improvement Recommendations
 
 This section provides a comprehensive code quality assessment for the Memora project and recommendations for improvement.

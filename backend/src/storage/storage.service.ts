@@ -41,4 +41,24 @@ export class StorageService {
     if (error) throw error;
     return data.signedUrl;
   }
+
+  /** Signs many photos in one request. Photos that cannot be signed are left out. */
+  static async createSignedDownloadUrls(
+    filePaths: string[],
+    expiresInSeconds: number,
+  ): Promise<Map<string, string>> {
+    const urls = new Map<string, string>();
+    if (filePaths.length === 0) return urls;
+    const { data, error } = await getSupabaseClient()
+      .storage.from(this.BUCKET_NAME)
+      .createSignedUrls(filePaths, expiresInSeconds);
+    if (error) {
+      console.error("[Storage] Could not sign photos:", error.message);
+      return urls;
+    }
+    for (const item of data) {
+      if (item.path && item.signedUrl) urls.set(item.path, item.signedUrl);
+    }
+    return urls;
+  }
 }

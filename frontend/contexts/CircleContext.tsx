@@ -1,355 +1,154 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { api, errorMessage } from '@/lib/api';
+import { ACTIVE_CIRCLE_KEY } from '@/lib/storage-keys';
 import { supabase } from '@/lib/supabase/client';
-import { getBackendUrl, fetchWithTimeout } from '@/lib/photo-upload';
-import type { ClassRecord } from '@/types/database';
+import { refreshWidgets } from '@/lib/widgets';
 
-const ACTIVE_CIRCLE_KEY = 'memora.unified_active_circle.v2';
-const CIRCLES_CACHE_KEY = 'memora.unified_circles_cache.v2';
+const CACHE_KEY = 'memora.unified_circles_cache.v2';
 
-export interface UnifiedCircle {
+export type Circle = {
   id: string;
   name: string;
   schoolName?: string | null;
   academicYear: number;
   joinCode?: string;
-  description?: string | null;
   memberCount: number;
-  createdAt: string;
-  status: 'active' | 'archived';
-}
+  createdAt?: string;
+};
 
-interface CircleContextValue {
-  // Active Circle (single source of truth)
-  activeCircle: UnifiedCircle | null;
-  circles: UnifiedCircle[];
-  
-  // Loading states
+type ClassRecord = {
+  id: string;
+  name: string;
+  school_name?: string | null;
+  academic_year: number;
+  join_code?: string;
+  member_count?: number;
+  created_at?: string;
+};
+
+type NewCircle = { name: string; schoolName?: string; academicYear: number };
+
+type CircleValue = {
+  circles: Circle[];
+  activeCircle: Circle | null;
   isLoading: boolean;
   error: string | null;
-  
-  // Actions
-  selectCircle: (circleId: string) => Promise<void>;
   refreshCircles: () => Promise<void>;
-  createCircle: (name: string, schoolName?: string, year?: number) => Promise<{ success: boolean; circle?: UnifiedCircle; message: string }>;
-  joinCircle: (joinCode: string) => Promise<{ success: boolean; circle?: UnifiedCircle; message: string }>;
-  leaveCircle: (circleId: string) => Promise<{ success: boolean; message: string }>;
-  clearCircleCache: () => Promise<void>;
-}
+  selectCircle: (id: string) => Promise<void>;
+  createCircle: (input: NewCircle) => Promise<Circle>;
+  joinCircle: (code: string) => Promise<Circle>;
+  leaveCircle: (id: string) => Promise<void>;
+};
 
-const CircleContext = createContext<CircleContextValue | undefined>(undefined);
+const CircleContext = createContext<CircleValue | null>(null);
 
-function classRecordToUnifiedCircle(cls: ClassRecord): UnifiedCircle {
-  return {
-    id: cls.id,
-    name: cls.name,
-    schoolName: cls.school_name,
-    academicYear: cls.academic_year,
-    joinCode: cls.join_code,
-    description: null,
-    memberCount: cls.member_count || 1,
-    createdAt: cls.created_at,
-    status: cls.status,
-  };
-}
+const toCircle = (record: ClassRecord): Circle => ({
+  id: record.id,
+  name: record.name,
+  schoolName: record.school_name,
+  academicYear: record.academic_year,
+  joinCode: record.join_code,
+  memberCount: record.member_count ?? 1,
+  createdAt: record.created_at,
+});
 
-export function CircleProvider({ children }: { children: React.ReactNode }) {
-  const [activeCircle, setActiveCircle] = useState<UnifiedCircle | null>(null);
-  const [circles, setCircles] = useState<UnifiedCircle[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+/** Holds the circles someone belongs to and the one they are looking at. */
+export function CircleProvider({ children }: React.PropsWithChildren) {
+  const [circles, setCircles] = useState<Circle[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(Boolean(supabase));
   const [error, setError] = useState<string | null>(null);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const refreshCircles = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    
     try {
-      let fetchedCircles: UnifiedCircle[] = [];
-      
-      // Try loading from cache first
-      const cached = await AsyncStorage.getItem(CIRCLES_CACHE_KEY);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) {
-            fetchedCircles = parsed;
-            // Set cached data immediately for fast UI
-            setCircles(parsed);
-          }
-        } catch {}
-      }
-
-      // Fetch from backend if authenticated
-      if (supabase) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session) {
-          const backendUrl = getBackendUrl();
-          
-          try {
-            const response = await fetchWithTimeout(
-              `${backendUrl}/api/classes`,
-              {
-                headers: {
-                  Authorization: `Bearer ${sessionData.session.access_token}`,
-                },
-              },
-              5000, // Increased timeout to 5s
-            );
-            
-            if (response.ok) {
-              const result = await response.json();
-              if (Array.isArray(result.classes)) {
-                fetchedCircles = result.classes.map(classRecordToUnifiedCircle);
-                await AsyncStorage.setItem(CIRCLES_CACHE_KEY, JSON.stringify(fetchedCircles));
-                setCircles(fetchedCircles);
-              }
-            } else {
-              console.warn('Backend returned non-ok status:', response.status);
-              // Keep using cached data if backend fails
-              if (fetchedCircles.length === 0 && cached) {
-                const parsed = JSON.parse(cached);
-                if (Array.isArray(parsed)) fetchedCircles = parsed;
-              }
-            }
-          } catch (err) {
-            console.warn('Failed to fetch circles from backend:', err);
-            // Keep using cached data if fetch fails
-            if (fetchedCircles.length === 0 && cached) {
-              try {
-                const parsed = JSON.parse(cached);
-                if (Array.isArray(parsed)) fetchedCircles = parsed;
-              } catch {}
-            }
-          }
-        } else {
-          // No session - clear circles
-          fetchedCircles = [];
-          await AsyncStorage.removeItem(CIRCLES_CACHE_KEY);
-          await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
-        }
-      }
-
-      setCircles(fetchedCircles);
-
-      // Load or infer active circle
-      const savedActiveId = await AsyncStorage.getItem(ACTIVE_CIRCLE_KEY);
-      const matched = fetchedCircles.find((c) => c.id === savedActiveId) || fetchedCircles[0] || null;
-      
-      setActiveCircle(matched);
-      
-      if (matched && matched.id !== savedActiveId) {
-        await AsyncStorage.setItem(ACTIVE_CIRCLE_KEY, matched.id);
-      } else if (!matched && savedActiveId) {
-        await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
-      }
+      const { classes } = await api<{ classes: ClassRecord[] }>('/classes');
+      const next = classes.map(toCircle);
+      setCircles(next);
+      setError(null);
+      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(next));
     } catch (err) {
-      console.error('Error refreshing circles:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load circles');
+      setError(errorMessage(err));
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  const clearCircleCache = useCallback(async () => {
-    await AsyncStorage.removeItem(CIRCLES_CACHE_KEY);
-    await AsyncStorage.removeItem(ACTIVE_CIRCLE_KEY);
-    setCircles([]);
-    setActiveCircle(null);
+  const selectCircle = useCallback(async (id: string) => {
+    setActiveId(id);
+    await AsyncStorage.setItem(ACTIVE_CIRCLE_KEY, id);
   }, []);
 
   useEffect(() => {
-    if (!supabase) {
-      setIsLoading(false);
-      return;
-    }
+    if (!supabase) return;
+    let userId: string | null | undefined;
 
-    let isActive = true;
-
-    // Set up auth state listener
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (!isActive) return;
-      
-      const newUserId = session?.user?.id || null;
-      
-      // If user changed (login, logout, or different user)
-      if (newUserId !== currentUserId) {
-        setCurrentUserId(newUserId);
-        
-        if (!newUserId) {
-          // User logged out - clear everything
-          console.log('User logged out, clearing circle data');
-          await clearCircleCache();
-        } else {
-          // User logged in or switched - refresh data
-          console.log('User logged in, refreshing circle data');
-          await refreshCircles();
-        }
+    const start = async () => {
+      const [cached, savedId] = await Promise.all([
+        AsyncStorage.getItem(CACHE_KEY),
+        AsyncStorage.getItem(ACTIVE_CIRCLE_KEY),
+      ]);
+      setActiveId(savedId);
+      try {
+        if (cached) setCircles(JSON.parse(cached));
+      } catch {
+        await AsyncStorage.removeItem(CACHE_KEY);
       }
-    });
-
-    // Initial load
-    refreshCircles();
-
-    return () => {
-      isActive = false;
-      authListener.subscription.unsubscribe();
+      await refreshCircles();
     };
-  }, []); // Empty deps - only run once on mount
 
-  const selectCircle = useCallback(async (circleId: string) => {
-    const matched = circles.find((c) => c.id === circleId);
-    if (matched) {
-      setActiveCircle(matched);
-      await AsyncStorage.setItem(ACTIVE_CIRCLE_KEY, circleId);
-    }
-  }, [circles]);
+    const clear = async () => {
+      setCircles([]);
+      setActiveId(null);
+      setIsLoading(false);
+      await AsyncStorage.multiRemove([CACHE_KEY, ACTIVE_CIRCLE_KEY]);
+      // Takes the circle's photo off the home screen.
+      await refreshWidgets();
+    };
 
-  const createCircle = useCallback(async (
-    name: string,
-    schoolName?: string,
-    year?: number,
-  ): Promise<{ success: boolean; circle?: UnifiedCircle; message: string }> => {
-    try {
-      if (!supabase) {
-        return { success: false, message: 'Not authenticated' };
-      }
-
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) {
-        return { success: false, message: 'Not authenticated' };
-      }
-
-      const backendUrl = getBackendUrl();
-      const response = await fetch(`${backendUrl}/api/classes`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${sessionData.session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: name.trim(),
-          schoolName: schoolName?.trim() || null,
-          academicYear: year || new Date().getFullYear(),
-        }),
-      });
-
-      const result = await response.json();
-      if (!response.ok) {
-        return { success: false, message: result.message || 'Failed to create circle' };
-      }
-
-      const newCircle = classRecordToUnifiedCircle(result.class);
-      await refreshCircles();
-      await selectCircle(newCircle.id);
-
-      return {
-        success: true,
-        circle: newCircle,
-        message: 'Circle created successfully!',
-      };
-    } catch (err) {
-      return {
-        success: false,
-        message: err instanceof Error ? err.message : 'Failed to create circle',
-      };
-    }
-  }, [refreshCircles, selectCircle]);
-
-  const joinCircle = useCallback(async (
-    joinCode: string,
-  ): Promise<{ success: boolean; circle?: UnifiedCircle; message: string }> => {
-    const cleanCode = joinCode.trim().toUpperCase();
-    
-    try {
-      if (!supabase) {
-        return { success: false, message: 'Not authenticated' };
-      }
-
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) {
-        return { success: false, message: 'Not authenticated' };
-      }
-
-      const backendUrl = getBackendUrl();
-      const response = await fetch(`${backendUrl}/api/classes/join`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${sessionData.session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ joinCode: cleanCode }),
-      });
-
-      const result = await response.json();
-      if (!response.ok) {
-        return { success: false, message: result.message || 'Failed to join circle' };
-      }
-
-      const joinedCircle = classRecordToUnifiedCircle(result.class);
-      await refreshCircles();
-      await selectCircle(joinedCircle.id);
-
-      return {
-        success: true,
-        circle: joinedCircle,
-        message: 'Successfully joined circle!',
-      };
-    } catch (err) {
-      return {
-        success: false,
-        message: err instanceof Error ? err.message : 'Failed to join circle',
-      };
-    }
-  }, [refreshCircles, selectCircle]);
-
-  const leaveCircle = useCallback(async (
-    circleId: string,
-  ): Promise<{ success: boolean; message: string }> => {
-    try {
-      if (!supabase) return { success: false, message: 'Not authenticated' };
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) return { success: false, message: 'Not authenticated' };
-
-      const backendUrl = getBackendUrl();
-      const response = await fetch(`${backendUrl}/api/classes/${circleId}/leave`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${sessionData.session.access_token}` },
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        return { success: false, message: result.message || 'Failed to leave circle' };
-      }
-      await refreshCircles();
-      return { success: true, message: 'You have left the circle.' };
-    } catch (err) {
-      return {
-        success: false,
-        message: err instanceof Error ? err.message : 'Failed to leave circle',
-      };
-    }
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextId = session?.user.id ?? null;
+      if (nextId === userId) return;
+      const switched = Boolean(userId && nextId);
+      userId = nextId;
+      // Supabase holds a lock while this runs, so the work has to wait until it returns.
+      setTimeout(async () => {
+        if (!nextId || switched) await clear();
+        if (nextId) await start();
+      }, 0);
+    });
+    return () => data.subscription.unsubscribe();
   }, [refreshCircles]);
 
-  const value: CircleContextValue = {
-    activeCircle,
-    circles,
-    isLoading,
-    error,
-    selectCircle,
-    refreshCircles,
-    createCircle,
-    joinCircle,
-    leaveCircle,
-    clearCircleCache,
-  };
+  const value = useMemo<CircleValue>(() => {
+    const open = async (record: ClassRecord) => {
+      await selectCircle(record.id);
+      await refreshCircles();
+      return toCircle(record);
+    };
+    return {
+      circles,
+      activeCircle: circles.find((circle) => circle.id === activeId) ?? circles[0] ?? null,
+      isLoading,
+      error,
+      refreshCircles,
+      selectCircle,
+      createCircle: async (input) =>
+        open((await api<{ class: ClassRecord }>('/classes', { method: 'POST', body: input })).class),
+      joinCircle: async (code) =>
+        open((await api<{ class: ClassRecord }>('/classes/join', { method: 'POST', body: { joinCode: code } })).class),
+      leaveCircle: async (id) => {
+        await api(`/classes/${id}/leave`, { method: 'DELETE' });
+        await refreshCircles();
+      },
+    };
+  }, [circles, activeId, isLoading, error, refreshCircles, selectCircle]);
 
   return <CircleContext.Provider value={value}>{children}</CircleContext.Provider>;
 }
 
-export function useUnifiedCircle() {
-  const context = useContext(CircleContext);
-  if (!context) {
-    throw new Error('useUnifiedCircle must be used within CircleProvider');
-  }
-  return context;
+export function useCircles() {
+  const value = useContext(CircleContext);
+  if (!value) throw new Error('useCircles must be used inside CircleProvider.');
+  return value;
 }

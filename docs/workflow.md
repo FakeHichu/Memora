@@ -1,5 +1,7 @@
 # How Memora works
 
+> Written before the January 2027 rebuild. Backend parts mostly still apply, but the frontend files named here are gone. The [README](../README.md) describes the current app.
+
 ## Consolidated Workflow Explanation
 
 This section provides a consolidated explanation of the complete project workflow, integrating all the documentation from previous files into a cohesive narrative.

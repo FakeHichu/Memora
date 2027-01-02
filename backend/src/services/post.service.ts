@@ -45,6 +45,7 @@ export class PostService {
   static async getTodayFeed(
     classId: string,
     userId: string,
+    filter: { from?: string; to?: string; userId?: string } = {},
   ): Promise<{
     userPostedToday: boolean;
     posts: Array<
@@ -70,8 +71,11 @@ export class PostService {
       todayDate,
     );
     const userPostedToday = Boolean(userTodayPost);
-    // Retrieve all circle posts so members can view all memories shared in this circle
-    const rawPosts = await PostRepository.getClassPosts(classId, 50);
+    const rawPosts = await PostRepository.getClassPosts(classId, filter);
+    const photoUrls = await StorageService.createSignedDownloadUrls(
+      rawPosts.map((post) => post.photo_path),
+      3600, // 1 hour
+    );
 
     const client = getSupabaseClient();
     const userIds = Array.from(new Set(rawPosts.map((p: any) => p.user_id)));
@@ -97,12 +101,13 @@ export class PostService {
     const commentsByPostId = new Map<string, any[]>();
     if (postIds.length > 0) {
       try {
-        const { data: commentsData } = await client
-          .from("comments")
-          .select("id, post_id, user_id, content, created_at")
-          .in("post_id", postIds);
-        if (commentsData) {
-          for (const c of commentsData) {
+        // The ids travel in the address, which has a length limit, so ask in groups.
+        for (let start = 0; start < postIds.length; start += 100) {
+          const { data: commentsData } = await client
+            .from("comments")
+            .select("id, post_id, user_id, content, created_at")
+            .in("post_id", postIds.slice(start, start + 100));
+          for (const c of commentsData ?? []) {
             const list = commentsByPostId.get(c.post_id) || [];
             list.push(c);
             commentsByPostId.set(c.post_id, list);
@@ -115,15 +120,7 @@ export class PostService {
 
     const formatted = await Promise.all(
       rawPosts.map(async (post: any) => {
-        let photoUrl: string | undefined;
-        try {
-          photoUrl = await StorageService.createSignedDownloadUrl(
-            post.photo_path,
-            3600, // 1 hour
-          );
-        } catch {
-          photoUrl = undefined;
-        }
+        const photoUrl = photoUrls.get(post.photo_path);
         const reactions = (post.reactions || []) as ReactionEntity[];
         const reactionsMap: Record<string, number> = {};
         let userReaction: string | null = null;
@@ -171,6 +168,7 @@ export class PostService {
   static async getClassFeed(
     classId: string,
     userId: string,
+    filter: { from?: string; to?: string; userId?: string } = {},
   ): Promise<{
     userPostedToday: boolean;
     posts: Array<
@@ -184,7 +182,7 @@ export class PostService {
       }
     >;
   }> {
-    return this.getTodayFeed(classId, userId);
+    return this.getTodayFeed(classId, userId, filter);
   }
   static async updateCaption(
     postId: string,

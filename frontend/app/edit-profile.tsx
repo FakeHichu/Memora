@@ -1,380 +1,118 @@
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
-import { useAppTheme } from '@/providers/ThemeProvider';
-import type { ThemeColors } from '@/constants/theme';
+import React, { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Avatar } from '@/components/ui/Avatar';
-import { Icon } from '@/components/ui/Icons';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Loading } from '@/components/ui/Loading';
+import { Screen } from '@/components/ui/Screen';
+import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { spacing } from '@/constants/theme';
+import { useProfile } from '@/hooks/useProfile';
+import { errorMessage } from '@/lib/api';
+import { pickPhoto } from '@/lib/pick-photo';
 import { supabase } from '@/lib/supabase/client';
-import { useAuth } from '@/hooks/useAuth';
+import { nameError } from '@/lib/validate';
 
 export default function EditProfileScreen() {
-  const { colors, mode } = useAppTheme();
-  const isDark = mode === 'dark';
-  const styles = createStyles(colors, isDark);
-  const { showToast } = useToast();
-  const { session } = useAuth();
-
-  const [name, setName] = useState('You');
-  const [bio, setBio] = useState('Just another memora ❤️');
-  const [username, setUsername] = useState('you_memora');
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadProfile() {
-      if (supabase && session?.user?.id) {
-        try {
-          const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', session.user.id)
-            .maybeSingle();
-
-          if (data) {
-            if (data.display_name) setName(data.display_name);
-            if (data.username) setUsername(data.username);
-            if (data.bio) setBio(data.bio);
-            if (data.avatar_path) setAvatarUri(data.avatar_path);
-          } else {
-            const fallbackName =
-              session.user.user_metadata?.full_name ||
-              session.user.email?.split('@')[0] ||
-              'You';
-            setName(fallbackName);
-            setUsername(fallbackName.toLowerCase().replace(/\s+/g, '_'));
-          }
-        } catch {
-          // fallback
-        }
-      }
-      setIsLoading(false);
-    }
-    loadProfile();
-  }, [session]);
-
-  const handleChangePhoto = async () => {
-    try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsEditing: true,
-        aspect: [1, 1],
-      });
-      if (!res.canceled && res.assets[0]?.uri) {
-        setAvatarUri(res.assets[0].uri);
-      }
-    } catch {
-      Alert.alert('Error', 'Unable to pick photo');
-    }
-  };
-
-  const handleSaveChanges = async () => {
-    if (!name.trim()) {
-      showToast({ message: 'Name cannot be empty', variant: 'warning' });
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      if (!supabase || !session?.user?.id) {
-        showToast({ message: 'Please sign in to update your profile.', variant: 'error' });
-        return;
-      }
-
-      // Check if profile exists
-      const { data: existingProfile } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      const profileData = {
-        id: session.user.id,
-        display_name: name.trim(),
-        username: username.trim().toLowerCase(),
-        avatar_path: avatarUri,
-        updated_at: new Date().toISOString(),
-      };
-
-      let error;
-
-      if (existingProfile) {
-        // Profile exists, update it
-        const result = await supabase
-          .from('profiles')
-          .update({
-            display_name: name.trim(),
-            username: username.trim().toLowerCase(),
-            avatar_path: avatarUri,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', session.user.id);
-        error = result.error;
-      } else {
-        // Profile doesn't exist, create it
-        const result = await supabase
-          .from('profiles')
-          .insert({
-            ...profileData,
-            created_at: new Date().toISOString(),
-          });
-        error = result.error;
-      }
-
-      if (error) {
-        throw error;
-      }
-
-      showToast({ message: 'Profile updated successfully!', variant: 'success' });
-
-      // Wait a moment for the database to update
-      setTimeout(() => {
-        router.back();
-      }, 300);
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      const message =
-        code === '42501'
-          ? 'Profile permission denied (RLS policy missing). Apply migration 008 in Supabase.'
-          : 'Failed to update profile. Please try again.';
-      console.error('Profile update error:', err);
-      showToast({ message, variant: 'error' });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  if (isLoading) {
+  const profile = useProfile();
+  if (profile.isLoading || !profile.user) {
     return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator color={colors.accent} size="large" />
-        </View>
-      </SafeAreaView>
+      <Screen back="/profile" title="Edit profile">
+        {profile.isLoading ? (
+          <Loading />
+        ) : (
+          <EmptyState
+            title="You are not signed in"
+            mood="wave"
+            message="Sign in to change your name and picture."
+            action={{ label: 'Sign in', onPress: () => router.replace('/login') }}
+          />
+        )}
+      </Screen>
     );
   }
+  return <Form userId={profile.user.id} name={profile.name} username={profile.username} avatar={profile.avatar} />;
+}
+
+type FormProps = { userId: string; name: string; username: string; avatar: string | null };
+
+function Form({ userId, ...initial }: FormProps) {
+  const showToast = useToast();
+  const [name, setName] = useState(initial.name);
+  const [username, setUsername] = useState(initial.username);
+  const [avatar, setAvatar] = useState(initial.avatar);
+  const [busy, setBusy] = useState(false);
+
+  const usernameProblem = username.length >= 3 ? null : 'Use at least 3 characters';
+
+  const changePhoto = async () => {
+    try {
+      const uri = await pickPhoto('library', true);
+      if (!uri) return;
+      // shortcut: a 128px picture is kept in the profile row itself, move to a storage bucket if pictures get bigger
+      const small = await manipulateAsync(uri, [{ resize: { width: 128, height: 128 } }], {
+        compress: 0.7,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+      setAvatar(`data:image/jpeg;base64,${small.base64}`);
+    } catch (error) {
+      showToast(errorMessage(error), 'error');
+    }
+  };
+
+  const save = async () => {
+    if (!supabase || nameError(name) || usernameProblem) return;
+    setBusy(true);
+    const { error } = await supabase.from('profiles').upsert({
+      id: userId,
+      display_name: name.trim(),
+      username,
+      avatar_path: avatar,
+      updated_at: new Date().toISOString(),
+    });
+    setBusy(false);
+    if (error) {
+      showToast(error.code === '23505' ? 'That username is taken' : 'Could not save your profile. Try again.', 'error');
+      return;
+    }
+    showToast('Profile saved');
+    if (router.canGoBack()) router.back();
+    else router.replace('/profile');
+  };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {/* Header matching Screen 15 */}
-          <View style={styles.header}>
-            <Pressable
-              onPress={() => router.back()}
-              style={styles.backButton}
-              hitSlop={12}
-              accessibilityLabel="Back"
-            >
-              <Icon name="arrow-left" size={20} color={colors.textPrimary} />
-            </Pressable>
-            <Text style={styles.headerTitle}>Edit Profile</Text>
-            <View style={{ width: 24 }} />
-          </View>
-
-          {/* Change Photo Avatar Section */}
-          <View style={styles.avatarSection}>
-            <Pressable onPress={handleChangePhoto} style={styles.avatarWrapper}>
-              <Avatar name={name} size={90} ring photoUri={avatarUri || undefined} />
-              <View style={styles.cameraBadge}>
-                <Icon name="camera" size={14} color="#FFFFFF" />
-              </View>
-            </Pressable>
-            <Pressable onPress={handleChangePhoto} hitSlop={8}>
-              <Text style={styles.changePhotoText}>Change Photo</Text>
-            </Pressable>
-          </View>
-
-          {/* Form Fields matching Screen 15 */}
-          <View style={styles.formCard}>
-            {/* Name */}
-            <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>Name</Text>
-              <TextInput
-                value={name}
-                onChangeText={setName}
-                placeholder="Your name"
-                placeholderTextColor={colors.textMuted}
-                style={styles.textInput}
-                autoCapitalize="words"
-              />
-            </View>
-
-            {/* Username */}
-            <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>Username</Text>
-              <TextInput
-                value={username}
-                onChangeText={(text) => setUsername(text.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
-                placeholder="username"
-                placeholderTextColor={colors.textMuted}
-                style={styles.textInput}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-            </View>
-          </View>
-
-          {/* Save Changes Button */}
-          <Pressable
-            onPress={handleSaveChanges}
-            disabled={isSaving}
-            style={({ pressed }) => [
-              styles.saveButton,
-              isSaving && styles.saveButtonDisabled,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            {isSaving ? (
-              <ActivityIndicator color={colors.crust} size="small" />
-            ) : (
-              <Text style={styles.saveButtonText}>Save Changes</Text>
-            )}
-          </Pressable>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <Screen back="/profile" title="Edit profile">
+      <View style={styles.picture}>
+        <Avatar name={name} photoUri={avatar} size={88} />
+        <Button title="Change picture" variant="secondary" onPress={changePhoto} disabled={busy} />
+      </View>
+      <TextField
+        label="Name"
+        value={name}
+        onChangeText={setName}
+        error={nameError(name)}
+        autoCapitalize="words"
+        maxLength={60}
+      />
+      <TextField
+        label="Username"
+        value={username}
+        onChangeText={(text) => setUsername(text.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+        error={usernameProblem}
+        hint="Letters, numbers and underscores."
+        autoCapitalize="none"
+        autoCorrect={false}
+        maxLength={30}
+      />
+      <Button title="Save" onPress={save} loading={busy} disabled={Boolean(nameError(name) || usernameProblem)} />
+    </Screen>
   );
 }
 
-function createStyles(colors: ThemeColors, isDark: boolean) {
-  return StyleSheet.create({
-    safeArea: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    flex: {
-      flex: 1,
-    },
-    loadingContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    content: {
-      paddingHorizontal: 20,
-      paddingBottom: 40,
-      gap: 24,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: 12,
-    },
-    backButton: {
-      padding: 6,
-    },
-    headerTitle: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    avatarSection: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 12,
-      marginVertical: 12,
-    },
-    avatarWrapper: {
-      position: 'relative',
-    },
-    cameraBadge: {
-      position: 'absolute',
-      bottom: 2,
-      right: 2,
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 2,
-      borderColor: colors.card,
-    },
-    changePhotoText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.accent,
-    },
-    formCard: {
-      gap: 18,
-    },
-    fieldBlock: {
-      gap: 8,
-    },
-    fieldLabel: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.textSecondary,
-      marginLeft: 4,
-    },
-    textInput: {
-      backgroundColor: colors.card,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: colors.border,
-      paddingHorizontal: 16,
-      paddingVertical: Platform.OS === 'ios' ? 14 : 12,
-      fontSize: 15,
-      color: colors.textPrimary,
-    },
-    bioInput: {
-      minHeight: 80,
-      textAlignVertical: 'top',
-    },
-    saveButton: {
-      width: '100%',
-      height: 52,
-      borderRadius: 14,
-      backgroundColor: colors.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 12,
-      ...(Platform.OS === 'web'
-        ? ({
-            boxShadow: isDark
-              ? '0 6px 20px rgba(180, 190, 254, 0.3)'
-              : '0 6px 20px rgba(114, 135, 253, 0.25)',
-          } as any)
-        : {
-            shadowColor: colors.accent,
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.3,
-            shadowRadius: 8,
-            elevation: 4,
-          }),
-    },
-    saveButtonDisabled: {
-      opacity: 0.5,
-    },
-    saveButtonText: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.crust,
-    },
-    buttonPressed: {
-      opacity: 0.85,
-      transform: [{ scale: 0.99 }],
-    },
-  });
-}
+const styles = StyleSheet.create({
+  picture: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+});

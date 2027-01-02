@@ -1,122 +1,33 @@
-import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
-import {
-  signInWithGoogle as authSignInWithGoogle,
-  signUpWithEmail as authSignUpWithEmail,
-} from '@/lib/supabase/auth';
+import { applyRememberMe } from '@/lib/supabase/remember-me';
 
-const rememberMeStorageKey = 'memora.remember_me.v1';
-
+/** The current session, kept up to date. `isLoading` is true until it is known. */
 export function useAuth() {
   const [session, setSession] = useState<Session | null>(null);
-  const [isLoading, setIsLoading] = useState(!!supabase);
-  const [rememberMe, setRememberMe] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState(Boolean(supabase));
 
   useEffect(() => {
-    if (!supabase) {
-      return;
-    }
-
+    if (!supabase) return;
     const client = supabase;
-    let isActive = true;
-    let receivedFreshSignIn = false;
+    let active = true;
 
-    const { data: listener } = client.auth.onAuthStateChange((event, nextSession) => {
-      if (!isActive) return;
-      if (event === 'SIGNED_IN') {
-        receivedFreshSignIn = true;
-      }
-      setSession(nextSession);
+    const { data } = client.auth.onAuthStateChange((_event, next) => {
+      if (active) setSession(next);
     });
 
-    const initializeAuth = async () => {
-      try {
-        const storedRememberMe = await AsyncStorage.getItem(rememberMeStorageKey).catch(
-          () => null,
-        );
-        const shouldRemember = storedRememberMe !== 'false'; // Default to true
-
-        if (!isActive) return;
-        setRememberMe(shouldRemember);
-
-        // Do not wipe a session that was just established by an in-progress OAuth flow
-        if (!shouldRemember && !receivedFreshSignIn) {
-          await client.auth.signOut().catch(() => undefined);
-          if (!isActive) return;
-          setSession(null);
-          return;
-        }
-
-        const { data } = await client.auth.getSession();
-        if (!isActive) return;
-        setSession(data.session);
-      } catch {
-        if (isActive) {
-          setSession(null);
-        }
-      } finally {
-        if (isActive) {
-          setIsLoading(false);
-        }
-      }
-    };
-
-    initializeAuth();
+    applyRememberMe()
+      .then(() => client.auth.getSession())
+      .then((result) => active && setSession(result.data.session))
+      .catch(() => active && setSession(null))
+      .finally(() => active && setIsLoading(false));
 
     return () => {
-      isActive = false;
-      listener.subscription.unsubscribe();
+      active = false;
+      data.subscription.unsubscribe();
     };
   }, []);
 
-  const setRememberMeState = (value: boolean) => {
-    setRememberMe(value);
-    AsyncStorage.setItem(rememberMeStorageKey, value.toString()).catch(() => undefined);
-  };
-
-  const signInWithEmail = async (email: string, password: string) => {
-    const supa = supabase!;
-    const { data, error } = await supa.auth.signInWithPassword({ email, password });
-
-    if (!error && data.session) {
-      await AsyncStorage.setItem(rememberMeStorageKey, rememberMe.toString()).catch(
-        () => undefined,
-      );
-    }
-
-    return { data, error };
-  };
-
-  const signUpWithEmail = async (email: string, password: string, displayName?: string) => {
-    return authSignUpWithEmail(email, password, displayName);
-  };
-
-  const signInWithGoogle = async () => {
-    return authSignInWithGoogle();
-  };
-
-  const signOut = async () => {
-    const supa = supabase!;
-    const { error } = await supa.auth.signOut();
-    setSession(null);
-
-    if (!rememberMe) {
-      await AsyncStorage.removeItem(rememberMeStorageKey).catch(() => undefined);
-    }
-
-    return { error };
-  };
-
-  return {
-    session,
-    isLoading,
-    rememberMe,
-    setRememberMe: setRememberMeState,
-    signInWithEmail,
-    signUpWithEmail,
-    signInWithGoogle,
-    signOut,
-  };
+  return { session, user: session?.user ?? null, isLoading };
 }

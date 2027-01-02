@@ -1,206 +1,80 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { errorMessage } from '@/lib/api';
+import { getCircleFeed, toggleHeart, withHeartToggled, type Memory } from '@/lib/memories';
 import { supabase } from '@/lib/supabase/client';
-import { getBackendUrl } from '@/lib/photo-upload';
-import type { LocalPhotoPost } from '@/lib/photo-draft';
-import type { RealtimeChannel } from '@supabase/supabase-js';
 
-export interface CircleFeedPost extends LocalPhotoPost {
-  authorName?: string;
-  authorAvatar?: string | null;
-}
+type State = { circleId?: string; posts: Memory[]; error: string | null; loaded: boolean };
 
-interface UseCircleFeedResult {
-  posts: CircleFeedPost[];
-  isLoading: boolean;
-  error: string | null;
-  refreshFeed: () => Promise<void>;
-  hasNewPosts: boolean;
-  loadNewPosts: () => void;
-}
+/** Loads a circle's photos when the screen opens and again when a classmate adds one. */
+export function useCircleFeed(circleId?: string) {
+  const [state, setState] = useState<State>({ posts: [], error: null, loaded: false });
+  const latest = useRef<string | undefined>(undefined);
 
-/**
- * Hook for loading and subscribing to Circle feed with real-time updates
- */
-export function useCircleFeed(circleId: string | null): UseCircleFeedResult {
-  const [posts, setPosts] = useState<CircleFeedPost[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [hasNewPosts, setHasNewPosts] = useState(false);
-  const [pendingPosts, setPendingPosts] = useState<CircleFeedPost[]>([]);
-
-  const loadFeed = useCallback(async (showLoading: boolean = true) => {
-    if (!circleId || !supabase) return;
-
-    if (showLoading) setIsLoading(true);
-    setError(null);
-
+  const refresh = useCallback(async () => {
+    latest.current = circleId;
+    if (!circleId) return;
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData?.session) {
-        setError('Not authenticated');
-        setIsLoading(false);
-        return;
-      }
-
-      const backendUrl = getBackendUrl();
-      const response = await fetch(`${backendUrl}/api/classes/${circleId}/feed`, {
-        headers: {
-          Authorization: `Bearer ${sessionData.session.access_token}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to load Circle feed');
-      }
-
-      const feedData = await response.json();
-      const serverPosts: CircleFeedPost[] = (feedData.posts || []).map((p: any) => ({
-        id: p.id,
-        uri: p.photoUrl || p.photo_path,
-        caption: p.caption || '',
-        authorName: p.authorName || 'Classmate',
-        authorAvatar: p.authorAvatar || null,
-        category: 'General' as const,
-        createdAt: p.created_at || new Date().toISOString(),
-        reactions: p.reactionsMap || {},
-        userReaction: p.userReaction || null,
+      const posts = await getCircleFeed(circleId);
+      // Ignore the answer if the person switched circles while it was loading.
+      if (latest.current === circleId) setState({ circleId, posts, error: null, loaded: true });
+    } catch (error) {
+      if (latest.current !== circleId) return;
+      setState((prev) => ({
+        circleId,
+        posts: prev.circleId === circleId ? prev.posts : [],
+        error: errorMessage(error),
+        loaded: true,
       }));
-
-      setPosts(serverPosts);
-      setPendingPosts([]);
-      setHasNewPosts(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load feed');
-    } finally {
-      setIsLoading(false);
     }
   }, [circleId]);
 
-  const refreshFeed = useCallback(async () => {
-    await loadFeed(false);
-  }, [loadFeed]);
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh]),
+  );
 
-  const loadNewPosts = useCallback(() => {
-    if (pendingPosts.length > 0) {
-      setPosts((prev) => [...pendingPosts, ...prev]);
-      setPendingPosts([]);
-      setHasNewPosts(false);
-    }
-  }, [pendingPosts]);
-
-  // Initial load
   useEffect(() => {
-    loadFeed(true);
-  }, [loadFeed]);
-
-  // Real-time subscription
-  useEffect(() => {
-    if (!circleId || !supabase) return;
-
-    let channel: RealtimeChannel | null = null;
-
-    const setupRealtime = async () => {
-      if (!supabase) return;
-      
-      try {
-        // Subscribe to new posts in this Circle
-        channel = supabase
-          .channel(`circle:${circleId}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'daily_posts',
-              filter: `class_id=eq.${circleId}`,
-            },
-            async (payload) => {
-              console.log('New Circle post detected:', payload.new);
-
-              // Fetch full post details including author info
-              try {
-                if (!supabase) return;
-                
-                const { data: sessionData } = await supabase.auth.getSession();
-                if (!sessionData?.session) return;
-
-                const backendUrl = getBackendUrl();
-                const response = await fetch(
-                  `${backendUrl}/api/classes/${circleId}/feed`,
-                  {
-                    headers: {
-                      Authorization: `Bearer ${sessionData.session.access_token}`,
-                    },
-                  }
-                );
-
-                if (response.ok) {
-                  const feedData = await response.json();
-                  const newPost = feedData.posts.find(
-                    (p: any) => p.id === (payload.new as any).id
-                  );
-
-                  if (newPost) {
-                    const formattedPost: CircleFeedPost = {
-                      id: newPost.id,
-                      uri: newPost.photoUrl || newPost.photo_path,
-                      caption: newPost.caption || '',
-                      authorName: newPost.authorName || 'Classmate',
-                      authorAvatar: newPost.authorAvatar || null,
-                      category: 'General' as const,
-                      createdAt: newPost.created_at || new Date().toISOString(),
-                      reactions: newPost.reactionsMap || {},
-                      userReaction: newPost.userReaction || null,
-                    };
-
-                    // Add to pending posts instead of directly to feed
-                    setPendingPosts((prev) => [formattedPost, ...prev]);
-                    setHasNewPosts(true);
-                  }
-                }
-              } catch (err) {
-                console.error('Failed to fetch new post details:', err);
-              }
-            }
-          )
-          .on(
-            'postgres_changes',
-            {
-              event: 'DELETE',
-              schema: 'public',
-              table: 'daily_posts',
-              filter: `class_id=eq.${circleId}`,
-            },
-            (payload) => {
-              console.log('Circle post deleted:', payload.old);
-              const deletedId = (payload.old as any).id;
-              setPosts((prev) => prev.filter((p) => p.id !== deletedId));
-              setPendingPosts((prev) => prev.filter((p) => p.id !== deletedId));
-            }
-          )
-          .subscribe((status) => {
-            console.log('Circle feed subscription status:', status);
-          });
-      } catch (err) {
-        console.error('Failed to setup real-time subscription:', err);
-      }
-    };
-
-    setupRealtime();
-
+    if (!supabase || !circleId) return;
+    const client = supabase;
+    // Home and Circle can both be listening, and each needs a channel of its own.
+    const channel = client
+      .channel(`circle:${circleId}:${Math.random().toString(36).slice(2)}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'daily_posts', filter: `class_id=eq.${circleId}` },
+        () => refresh(),
+      )
+      .subscribe();
     return () => {
-      if (channel && supabase) {
-        supabase.removeChannel(channel);
-      }
+      client.removeChannel(channel);
     };
-  }, [circleId]);
+  }, [circleId, refresh]);
 
+  const flip = (id: string) =>
+    setState((prev) => ({
+      ...prev,
+      posts: prev.posts.map((post) => (post.id === id ? withHeartToggled(post) : post)),
+    }));
+
+  /** Shows the change at once and puts it back if saving fails. */
+  const heart = async (id: string) => {
+    flip(id);
+    try {
+      await toggleHeart(id);
+    } catch (error) {
+      flip(id);
+      throw error;
+    }
+  };
+
+  const isCurrent = state.circleId === circleId;
   return {
-    posts,
-    isLoading,
-    error,
-    refreshFeed,
-    hasNewPosts,
-    loadNewPosts,
+    posts: isCurrent ? state.posts : [],
+    error: isCurrent ? state.error : null,
+    isLoading: Boolean(circleId) && !(isCurrent && state.loaded),
+    refresh,
+    heart,
   };
 }

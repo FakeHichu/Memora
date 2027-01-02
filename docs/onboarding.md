@@ -1,5 +1,7 @@
 # 15_DEVELOPER_ONBOARDING_GUIDE.md
 
+> The warnings in section 6 date from before the January 2027 rebuild.
+
 ## Developer Onboarding Guide
 
 This section provides a comprehensive onboarding guide for new developers joining the Memora project.
@@ -185,48 +187,17 @@ npm start   # or: expo start
 ```
 
 **Frontend Server**:
-- Runs at `http://localhost:19002` (Expo default)
+- Runs at `http://localhost:8081`
 - Expo Go app on phone, or emulator/simulator
 - Hot reloading enabled
 
-**Frontend Architecture**:
-```
-src/
-  app/              → Expo Router navigation
-    (auth)/          → Login, register screens
-    (tabs)/          → Main app (home, today, create, class)
-    (onboarding)/    → Welcome, create-class, join-class
-  hooks/            → Custom React hooks (useAuth, useClass)
-  lib/              → Utility libraries (photo-draft, social-preview)
-  components/       → UI components (via shadcn/ui)
-  constants/        → Static data (prompts, themes)
-  providers/        → Context providers (ThemeProvider)
-  constants/prompts.ts → FALLBACK_PROMPTS array
-```
+**Frontend structure**: see the README.
 
-**Common Development Tasks**:
-
-- **Navigate between screens**: 
-  - `expo-router`: Auto-handled via file system
-  - `router.push('/route')` for programmatic navigation
-  - Deep linking supported
-
-- **Add new screen**:
-  1. Create file in `app/` folder
-  2. Expo Router auto-detects via file convention
-  3. Add to navigation if needed
-  4. Connect to auth state via `useAuth`
-
-- **Handle state**:
-  - `useAuth` hook: Auth state (session, user, login/logout)
-  - `useClass` hook: Class management (classes, active class, join/leave)
-  - AsyncStorage: Local data persistence (`memora.posts.v1`)
-  - AsyncStorage: Settings (`memora-settings.v1`)
-
-- **Camera/Gallery**:
-  - Permissions requested in `handleTakePhoto()` / `handleChooseFromLibrary()`
-  - Expo Image Picker for media selection
-  - Photos stored locally via `publishLocalPhoto()` then uploaded to backend
+- **Add a screen**: create a file in `app/`, wrap it in `Screen`, and take every color and size from `constants/theme.ts`.
+- **Call the API**: use `api()` from `lib/api.ts`. It adds the sign-in token and throws an error you can show.
+- **Session**: `useAuth`. **Circles**: `useCircles`. **Photos**: `useCircleFeed` or `useMyMemories`.
+- **Photos kept on the device**: `lib/local-memories.ts`.
+- **Ask before deleting**: use `confirm()` from `lib/dialog.ts`. React Native's `Alert` does nothing on web.
 
 ---
 

@@ -1,5 +1,7 @@
 # Dependencies
 
+> Written before the January 2027 rebuild. Backend parts mostly still apply, but the frontend files named here are gone. The [README](../README.md) describes the current app.
+
 ## File and Function Dependency Maps
 
 This section documents the dependency relationships between files and functions across the Memora project.

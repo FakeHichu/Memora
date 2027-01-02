@@ -160,34 +160,31 @@ export class ClassService {
     classId: string,
     userId: string,
   ): Promise<Array<{ id: string; name: string; avatar: string | null; role: string; joinedAt: string }>> {
-    // Use the correct method for checking class membership
     const isMember = await ClassRepository.isClassMember(classId, userId);
     if (!isMember) {
-      throw new Error("You do not have access to view members of this class.");
+      const err = new Error("You do not have access to view members of this class.");
+      (err as unknown as { status: number }).status = 403;
+      throw err;
     }
-    
+
     const members = await ClassRepository.getClassMembers(classId);
-    
-    // Fetch user profiles for each member
-    const membersWithProfiles = await Promise.all(
-      members.map(async (member) => {
-        const { data: profile } = await supabaseAdmin
-          .from('profiles')
-          .select('full_name, avatar_url, email')
-          .eq('id', member.user_id)
-          .maybeSingle();
-        
-        return {
-          id: member.user_id,
-          name: profile?.full_name || profile?.email?.split('@')[0] || 'Anonymous',
-          avatar: profile?.avatar_url || null,
-          role: member.user_id === userId ? 'You' : member.role || 'Classmate',
-          joinedAt: member.joined_at,
-        };
-      })
-    );
-    
-    return membersWithProfiles;
+    const { data: profiles, error } = await supabaseAdmin
+      .from("profiles")
+      .select("id, username, display_name, avatar_path")
+      .in("id", members.map((member) => member.user_id));
+    if (error) throw error;
+    const byId = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+
+    return members.map((member) => {
+      const profile = byId.get(member.user_id);
+      return {
+        id: member.user_id,
+        name: profile?.display_name || profile?.username || "Classmate",
+        avatar: profile?.avatar_path || null,
+        role: member.role,
+        joinedAt: member.joined_at,
+      };
+    });
   }
 
   static async getUserClasses(userId: string): Promise<ClassEntity[]> {

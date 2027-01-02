@@ -1,726 +1,94 @@
-import React, { useCallback, useState } from 'react';
-import {
-  Image,
-  Platform,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
-import { supabase } from '@/lib/supabase/client';
-import { radius, spacing, typography, layout, borders } from '@/constants/theme';
-import { useAppTheme } from '@/providers/ThemeProvider';
-import type { LocalPhotoPost } from '@/lib/photo-draft';
+import { router } from 'expo-router';
+import React, { useEffect } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { FeedPost } from '@/components/memory/FeedPost';
+import { LookBackCard } from '@/components/memory/LookBackCard';
+import { TodayStrip } from '@/components/memory/TodayStrip';
+import { PerchedCat } from '@/components/cat/PerchedCat';
+import { NoCircle } from '@/components/NoCircle';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { BackgroundPattern } from '@/components/ui/BackgroundPattern';
-import { Skeleton } from '@/components/ui/Skeleton';
-import { Avatar } from '@/components/ui/Avatar';
-import { Icon } from '@/components/ui/Icons';
-import { CircleHomeSection } from '@/components/circle/CircleHomeSection';
-import { useUnifiedCircle } from '@/contexts/CircleContext';
-import { getBackendUrl, fetchWithTimeout } from '@/lib/photo-upload';
+import { Screen } from '@/components/ui/Screen';
+import { FeedSkeleton } from '@/components/ui/Skeleton';
+import { useToast } from '@/components/ui/Toast';
+import { spacing } from '@/constants/theme';
+import { useCircles } from '@/contexts/CircleContext';
+import { useAuth } from '@/hooks/useAuth';
+import { useCircleFeed } from '@/hooks/useCircleFeed';
+import { isToday } from '@/lib/format';
+import { refreshWidgets } from '@/lib/widgets';
+import { useDailyIdea } from '@/hooks/useDailyIdea';
+import { errorMessage } from '@/lib/api';
 
-function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning!';
-  if (hour < 17) return 'Good afternoon!';
-  return 'Good evening!';
-}
-
-function getTimeAgo(dateStr: string): string {
-  try {
-    const diffMs = Date.now() - new Date(dateStr).getTime();
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours < 1) return 'Just now';
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    return `${diffDays}d ago`;
-  } catch {
-    return '2h ago';
-  }
-}
-
-async function loadCircleFeed(circleId: string, token: string): Promise<LocalPhotoPost[]> {
-  try {
-    const backendUrl = getBackendUrl();
-    const response = await fetchWithTimeout(
-      `${backendUrl}/api/classes/${circleId}/feed`,
-      { headers: { Authorization: `Bearer ${token}` } },
-      5000, // Increased timeout to 5s
-    );
-    if (response.ok) {
-      const data = await response.json();
-      return (data.posts || []).map((p: any): LocalPhotoPost => ({
-        id: p.id,
-        uri: p.photoUrl || '',
-        caption: p.caption || '',
-        authorName: p.authorName || 'Classmate',
-        authorAvatar: p.authorAvatar || null,
-        category: 'General' as const,
-        createdAt: p.created_at || new Date().toISOString(),
-        reactions: p.reactionsMap || {},
-        userReaction: p.userReaction ?? null,
-        commentCount: Array.isArray(p.comments) ? p.comments.length : (p.comment_count ?? 0),
-      }));
-    } else {
-      console.warn('Feed load failed with status:', response.status);
-    }
-  } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    if (errorMsg.includes('abort') || errorMsg.includes('cancel')) {
-      console.warn('Feed request timed out - backend may be slow or unreachable');
-    } else {
-      console.error('Failed to load circle feed:', err);
-    }
-  }
-
-  return [];
-}
-
+/** The active circle's photos, newest first. */
 export default function HomeScreen() {
-  const { colors, mode } = useAppTheme();
-  const styles = createStyles(colors);
-  const { activeCircle, circles, selectCircle, refreshCircles } = useUnifiedCircle();
+  const showToast = useToast();
+  const { user } = useAuth();
+  const { activeCircle, isLoading: loadingCircles, error: circleError, refreshCircles } = useCircles();
+  const { posts, isLoading, error, refresh, heart } = useCircleFeed(activeCircle?.id);
 
-  const [circlePosts, setCirclePosts] = useState<LocalPhotoPost[]>([]);
-  const [localPosts, setLocalPosts] = useState<LocalPhotoPost[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [profileName, setProfileName] = useState('You');
-  const [profileAvatar, setProfileAvatar] = useState<string | null>(null);
-  const [likedPosts, setLikedPosts] = useState<Record<string, boolean>>({});
+  const idea = useDailyIdea(Boolean(activeCircle));
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      if (supabase) {
-        const { data: sess } = await supabase.auth.getSession();
-        if (sess?.session?.user) {
-          const user = sess.session.user;
-          const displayName =
-            user.user_metadata?.full_name ||
-            user.user_metadata?.display_name ||
-            user.email?.split('@')[0] ||
-            'You';
-          setProfileName(displayName);
-          setProfileAvatar(user.user_metadata?.avatar_url || user.user_metadata?.picture || null);
+  const refreshAll = () => Promise.all([refreshCircles(), refresh()]);
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 
-          if (activeCircle?.id) {
-            const posts = await loadCircleFeed(activeCircle.id, sess.session.access_token);
-            setCirclePosts(posts);
-          }
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load home data:', err);
-    } finally {
-      setIsLoading(false);
+  const latestId = posts[0]?.id;
+  useEffect(() => {
+    if (latestId) refreshWidgets();
+  }, [latestId]);
+
+  const postedToday = posts.some((post) => post.authorId === user?.id && isToday(post.createdAt));
+
+  const body = () => {
+    if (!activeCircle) {
+      if (loadingCircles) return <FeedSkeleton />;
+      if (user && circleError) return <Retry message={circleError} onPress={refreshAll} />;
+      return <NoCircle />;
     }
-  }, [activeCircle?.id]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-      refreshCircles();
-    }, [loadData, refreshCircles]),
-  );
-
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    await refreshCircles();
-    await loadData();
-    setIsRefreshing(false);
-  };
-
-  const displayPosts = circlePosts;
-  const recentPreviews = displayPosts.slice(0, 5);
-
-  const handleToggleLike = async (postId: string) => {
-    const current = !!likedPosts[postId];
-    setLikedPosts((prev) => ({ ...prev, [postId]: !current }));
-
-    if (!supabase) {
-      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
-      return;
-    }
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      if (!sess?.session) {
-        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
-        return;
-      }
-      const backendUrl = getBackendUrl();
-      const res = await fetchWithTimeout(
-        `${backendUrl}/api/posts/${postId}/reactions`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${sess.session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ reactionType: 'heart' }),
-        },
-        4000,
+    if (isLoading) return <FeedSkeleton />;
+    if (error && !posts.length) return <Retry message={error} onPress={refreshAll} />;
+    if (!posts.length) {
+      return (
+        <EmptyState
+          title="No photos yet"
+          message={`Yours will be the first one in ${activeCircle.name}.${idea ? ` An idea for today: ${idea}` : ''}`}
+          action={{ label: 'Add a photo', onPress: () => router.push('/create') }}
+        />
       );
-      if (!res.ok) {
-        setLikedPosts((prev) => ({ ...prev, [postId]: current }));
-      }
-    } catch {
-      setLikedPosts((prev) => ({ ...prev, [postId]: current }));
     }
+    return (
+      <>
+        <TodayStrip posts={posts} memberCount={activeCircle.memberCount} userId={user?.id} idea={idea} />
+        <LookBackCard key={activeCircle.id} circle={activeCircle} />
+        <View style={styles.feed}>
+          {posts.map((post) => (
+            <FeedPost
+              key={post.id}
+              memory={post}
+              onHeart={() => heart(post.id).catch((err) => showToast(errorMessage(err), 'error'))}
+            />
+          ))}
+        </View>
+      </>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <BackgroundPattern opacity={0.02} />
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
-            tintColor={colors.accent}
-          />
-        }
-      >
-        {/* ── 1. Greeting Header (Screen 6 Reference) ── */}
-        <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Text style={styles.greeting}>{getGreeting()}</Text>
-            <Text style={styles.subtitle}>Your class memories, all in one place.</Text>
-          </View>
-          <Pressable
-            onPress={() => router.push('/(tabs)/profile')}
-            accessibilityRole="button"
-            accessibilityLabel="Open profile"
-            style={styles.avatarButton}
-          >
-            <Avatar
-              name={profileName}
-              size={42}
-              ring
-              photoUri={profileAvatar ?? undefined}
-            />
-          </Pressable>
-        </View>
-
-        {/* ── 2. "YOUR CIRCLE" Hero Card (Screen 6 Reference) ── */}
-        {activeCircle ? (
-          <CircleHomeSection
-            circle={activeCircle}
-            onShareMemory={() => router.push('/(tabs)/circle')}
-          />
-        ) : (
-          !isLoading && (
-            <Pressable
-              style={styles.noCircleCard}
-              onPress={() => router.push('/(onboarding)/join-class')}
-              accessibilityRole="button"
-            >
-              <View style={styles.noCircleIconWrap}>
-                <Icon name="users" size={20} color={colors.accent} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.noCircleTitle}>Join a Circle</Text>
-                <Text style={styles.noCircleSubtitle}>Connect with your classmates</Text>
-              </View>
-              <Icon name="chevron-right" size={16} color={colors.textMuted} />
-            </Pressable>
-          )
-        )}
-
-        {/* ── 3. Circle Switcher Pills (If user belongs to multiple circles) ── */}
-        {circles.length > 1 && (
-          <View style={styles.switcherSection}>
-            <Text style={styles.switcherLabel}>SWITCH CIRCLE</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.switcherScroll}
-            >
-              {circles.map((c) => (
-                <Pressable
-                  key={c.id}
-                  onPress={() => selectCircle(c.id)}
-                  style={[
-                    styles.switcherPill,
-                    c.id === activeCircle?.id && styles.switcherPillActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.switcherPillText,
-                      c.id === activeCircle?.id && styles.switcherPillTextActive,
-                    ]}
-                  >
-                    {c.name}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* ── 4. Recent Memories Horizontal Carousel (Screen 6 Reference) ── */}
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent Memories</Text>
-            <Pressable
-              onPress={() => router.push('/(tabs)/circle')}
-              hitSlop={8}
-            >
-              <Text style={styles.sectionAction}>See all →</Text>
-            </Pressable>
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.recentScrollContent}
-          >
-            {recentPreviews.map((item) => (
-              <Pressable
-                key={item.id}
-                style={styles.previewCard}
-                onPress={() => router.push(`/post/${item.id}`)}
-              >
-                <Image
-                  source={{ uri: item.uri }}
-                  style={styles.previewImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.previewOverlay}>
-                  <Text style={styles.previewAuthor} numberOfLines={1}>
-                    {item.authorName || 'Classmate'}
-                  </Text>
-                  <Text style={styles.previewTime}>
-                    {getTimeAgo(item.createdAt)}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* ── 5. Clean Feed Cards (Screen 8 Reference) ── */}
-        <View style={styles.sectionBlock}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Class Memories</Text>
-          </View>
-
-          {isLoading ? (
-            <View style={styles.feedColumn}>
-              {[0, 1].map((i) => (
-                <Skeleton
-                  key={i}
-                  width="100%"
-                  height={280}
-                  borderRadius={radius.xl}
-                />
-              ))}
-            </View>
-          ) : displayPosts.length === 0 ? (
-            <EmptyState
-              title="No Memories Yet!"
-              message="Start sharing photos with your circle."
-              variant="camera"
-              action={{
-                label: 'Upload Memory',
-                onPress: () => router.push('/(tabs)/create'),
-                variant: 'accent',
-              }}
-              style={styles.emptyState}
-            />
-          ) : (
-            <View style={styles.feedColumn}>
-              {displayPosts.map((post) => {
-                const isLiked = !!likedPosts[post.id];
-                const baseLikes = Object.values(post.reactions || {}).reduce(
-                  (sum, v) => sum + (v as number),
-                  0
-                );
-                const countLikes = isLiked ? baseLikes + 1 : baseLikes;
-
-                return (
-                  <View key={post.id} style={styles.memoryCard}>
-                    {/* Author & Timestamp */}
-                    <View style={styles.cardHeader}>
-                      <Avatar
-                        name={post.authorName || 'Classmate'}
-                        size={36}
-                        photoUri={post.authorAvatar || undefined}
-                      />
-                      <View style={styles.cardHeaderText}>
-                        <Text style={styles.cardAuthorName}>
-                          {post.authorName || 'Classmate'}
-                        </Text>
-                        <Text style={styles.cardTimeAgo}>
-                          {getTimeAgo(post.createdAt)}
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => router.push(`/post/${post.id}`)}
-                        hitSlop={8}
-                      >
-                        <Text style={styles.cardOptionsDots}>•••</Text>
-                      </Pressable>
-                    </View>
-
-                    {/* Caption */}
-                    {post.caption ? (
-                      <Text style={styles.cardCaption}>
-                        {post.caption}
-                      </Text>
-                    ) : null}
-
-                    {/* Photo */}
-                    {post.uri ? (
-                      <Pressable
-                        onPress={() => router.push(`/post/${post.id}`)}
-                        style={styles.cardImageContainer}
-                      >
-                        <Image
-                          source={{ uri: post.uri }}
-                          style={styles.cardImage}
-                          resizeMode="cover"
-                        />
-                      </Pressable>
-                    ) : null}
-
-                    {/* Actions Bar (Clean, Professional) */}
-                    <View style={styles.cardActions}>
-                      <View style={styles.cardActionsLeft}>
-                        {/* Like */}
-                        <Pressable
-                          style={styles.actionButton}
-                          onPress={() => handleToggleLike(post.id)}
-                          hitSlop={6}
-                        >
-                          <Icon
-                            name="heart"
-                            size={18}
-                            color={isLiked ? colors.accent : colors.textSecondary}
-                          />
-                          <Text
-                            style={[
-                              styles.actionCount,
-                              isLiked && { color: colors.accent, fontWeight: '700' },
-                            ]}
-                          >
-                            {countLikes}
-                          </Text>
-                        </Pressable>
-
-                        {/* Comments */}
-                        <Pressable
-                          style={styles.actionButton}
-                          onPress={() => router.push(`/post/${post.id}`)}
-                          hitSlop={6}
-                        >
-                          <Icon
-                            name="comment"
-                            size={18}
-                            color={colors.textSecondary}
-                          />
-                          <Text style={styles.actionCount}>
-                            {post.commentCount ?? 0}
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {/* Right actions: Share and Bookmark matching reference */}
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <Pressable
-                          style={styles.actionButton}
-                          onPress={() => router.push(`/post/${post.id}`)}
-                          hitSlop={6}
-                        >
-                          <Icon
-                            name="share"
-                            size={18}
-                            color={colors.textSecondary}
-                          />
-                        </Pressable>
-                        <Pressable
-                          style={styles.actionButton}
-                          onPress={() => router.push(`/post/${post.id}`)}
-                          hitSlop={6}
-                        >
-                          <Icon
-                            name="bookmark"
-                            size={18}
-                            color={colors.textSecondary}
-                          />
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
-        {/* Space for floating liquid tab bar */}
-        <View style={{ height: 110 }} />
-      </ScrollView>
-    </SafeAreaView>
+    <Screen
+      title={activeCircle?.name ?? 'Memora'}
+      subtitle={today}
+      tabs
+      action={posts.length > 0 && <PerchedCat mood={postedToday ? 'sleep' : 'sit'} />}
+      onRefresh={refreshAll}
+    >
+      {body()}
+    </Screen>
   );
 }
 
-function createStyles(colors: any) {
-  return StyleSheet.create({
-    safeArea: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    content: {
-      width: '100%',
-      maxWidth: layout.maxContentWidth,
-      alignSelf: 'center',
-      paddingBottom: 20,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.md,
-      paddingBottom: spacing.lg,
-    },
-    headerLeft: {
-      flex: 1,
-    },
-    greeting: {
-      ...typography.sans.title3,
-      color: colors.textPrimary,
-      fontWeight: '800',
-      fontSize: 22,
-      letterSpacing: -0.3,
-    },
-    subtitle: {
-      ...typography.sans.footnote,
-      color: colors.textMuted,
-      marginTop: 3,
-      fontSize: 13,
-    },
-    avatarButton: {
-      marginLeft: spacing.md,
-    },
-    noCircleCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-      marginHorizontal: spacing.lg,
-      marginBottom: spacing.xl,
-      padding: spacing.md,
-      backgroundColor: colors.card,
-      borderRadius: radius.xl,
-      borderWidth: borders.thin,
-      borderColor: colors.accent,
-    },
-    noCircleIconWrap: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: colors.surface0,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    noCircleTitle: {
-      ...typography.sans.headline,
-      color: colors.textPrimary,
-      fontWeight: '700',
-      fontSize: 15,
-    },
-    noCircleSubtitle: {
-      ...typography.sans.caption,
-      color: colors.textMuted,
-      fontSize: 12,
-      marginTop: 1,
-    },
-    switcherSection: {
-      paddingHorizontal: spacing.lg,
-      marginBottom: spacing.lg,
-    },
-    switcherLabel: {
-      ...typography.mono.micro,
-      color: colors.textMuted,
-      marginBottom: spacing.xs,
-      fontSize: 9,
-      letterSpacing: 0.5,
-    },
-    switcherScroll: {
-      flexDirection: 'row',
-      gap: spacing.xs,
-    },
-    switcherPill: {
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.xs,
-      borderRadius: radius.circle,
-      backgroundColor: colors.surface0,
-      borderWidth: borders.thin,
-      borderColor: colors.borderSoft,
-    },
-    switcherPillActive: {
-      backgroundColor: colors.accent,
-      borderColor: colors.accent,
-    },
-    switcherPillText: {
-      ...typography.sans.caption,
-      color: colors.textSecondary,
-      fontWeight: '600',
-      fontSize: 12,
-    },
-    switcherPillTextActive: {
-      color: colors.crust,
-      fontWeight: '700',
-    },
-    sectionBlock: {
-      marginBottom: spacing.xl,
-    },
-    sectionHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.lg,
-      marginBottom: spacing.md,
-    },
-    sectionTitle: {
-      ...typography.sans.title3,
-      color: colors.textPrimary,
-      fontWeight: '800',
-      fontSize: 18,
-    },
-    sectionAction: {
-      ...typography.sans.footnote,
-      color: colors.accent,
-      fontWeight: '700',
-      fontSize: 13,
-    },
-    recentScrollContent: {
-      paddingHorizontal: spacing.lg,
-      gap: 12,
-    },
-    previewCard: {
-      width: 140,
-      height: 100,
-      borderRadius: radius.lg,
-      overflow: 'hidden',
-      position: 'relative',
-      backgroundColor: colors.surface0,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.borderSoft,
-    },
-    previewImage: {
-      width: '100%',
-      height: '100%',
-    },
-    previewOverlay: {
-      position: 'absolute',
-      bottom: 0,
-      left: 0,
-      right: 0,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
-      backgroundColor: 'rgba(24, 24, 37, 0.7)',
-    },
-    previewAuthor: {
-      color: colors.textPrimary,
-      fontSize: 11,
-      fontWeight: '700',
-    },
-    previewTime: {
-      color: colors.textMuted,
-      fontSize: 9.5,
-      marginTop: 1,
-    },
-    feedColumn: {
-      paddingHorizontal: spacing.lg,
-      gap: 16,
-    },
-    memoryCard: {
-      borderRadius: radius.xl,
-      borderWidth: 1,
-      borderColor: colors.borderSoft,
-      backgroundColor: colors.card,
-      overflow: 'hidden',
-    },
-    cardHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      padding: spacing.md,
-      gap: 10,
-    },
-    cardHeaderText: {
-      flex: 1,
-    },
-    cardAuthorName: {
-      ...typography.sans.subheadline,
-      fontWeight: '700',
-      color: colors.textPrimary,
-      fontSize: 14,
-    },
-    cardTimeAgo: {
-      ...typography.sans.caption,
-      color: colors.textMuted,
-      fontSize: 11.5,
-      marginTop: 1,
-    },
-    cardOptionsDots: {
-      color: colors.textMuted,
-      fontSize: 14,
-      letterSpacing: 2,
-    },
-    cardCaption: {
-      ...typography.sans.body,
-      color: colors.textPrimary,
-      fontSize: 14,
-      lineHeight: 20,
-      paddingHorizontal: spacing.md,
-      paddingBottom: spacing.sm,
-    },
-    cardImageContainer: {
-      width: '100%',
-      aspectRatio: 4 / 3,
-      backgroundColor: colors.surface0,
-    },
-    cardImage: {
-      width: '100%',
-      height: '100%',
-    },
-    cardActions: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-    },
-    cardActionsLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 16,
-    },
-    actionButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-    },
-    actionCount: {
-      ...typography.sans.caption,
-      color: colors.textSecondary,
-      fontWeight: '600',
-      fontSize: 12.5,
-    },
-    emptyState: {
-      marginHorizontal: spacing.lg,
-      paddingVertical: spacing.xl,
-    },
-  });
+function Retry({ message, onPress }: { message: string; onPress: () => void }) {
+  return (
+    <EmptyState title="Photos did not load" mood="sad" message={message} action={{ label: 'Try again', onPress }} />
+  );
 }
+
+const styles = StyleSheet.create({ feed: { gap: spacing.xxl } });

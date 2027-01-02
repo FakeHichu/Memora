@@ -64,20 +64,26 @@ export class PostRepository {
     if (error) throw error;
     return (data || []) as DailyPostEntity[];
   }
+  /** Newest first. Without a filter only the latest 50 come back. */
   static async getClassPosts(
     classId: string,
-    limit: number = 50,
+    filter: { from?: string; to?: string; userId?: string } = {},
   ): Promise<DailyPostEntity[]> {
     const client = getSupabaseClient();
-    const { data, error } = await client
+    const filtered = Boolean(filter.from || filter.to || filter.userId);
+    let query = client
       .from("daily_posts")
       .select(
         "*, reactions (*)",
       )
       .eq("class_id", classId)
-      .is("deleted_at", null)
+      .is("deleted_at", null);
+    if (filter.from) query = query.gte("created_at", filter.from);
+    if (filter.to) query = query.lt("created_at", filter.to);
+    if (filter.userId) query = query.eq("user_id", filter.userId);
+    const { data, error } = await query
       .order("created_at", { ascending: false })
-      .limit(limit);
+      .limit(filtered ? 1000 : 50);
     if (error) throw error;
     return (data || []) as DailyPostEntity[];
   }

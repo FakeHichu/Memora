@@ -1,17 +1,15 @@
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
-import type { ThemeColors } from '@/constants/theme';
 import { useAppTheme } from '@/providers/ThemeProvider';
-type AvatarProps = {
-  name: string;
-  size?: number;
-  photoUri?: string;
-  tint?: string;
-  ring?: boolean;
-};
-export function Avatar({ name, size = 44, photoUri, tint, ring = false }: AvatarProps) {
+
+type AvatarProps = { name: string; photoUri?: string | null; size?: number };
+
+/** Older profiles may hold an address that only worked on the phone that saved it, so those fall back to initials. */
+const canLoad = (uri?: string | null): uri is string => Boolean(uri && /^(https?:|data:image\/)/.test(uri));
+
+/** The name is always written next to it, so screen readers skip this. */
+export function Avatar({ name, photoUri, size = 40 }: AvatarProps) {
   const { colors } = useAppTheme();
-  const styles = createStyles(colors);
   const initials = name
     .trim()
     .split(/\s+/)
@@ -20,47 +18,22 @@ export function Avatar({ name, size = 44, photoUri, tint, ring = false }: Avatar
     .join('');
   return (
     <View
-      style={[
-        styles.frame,
-        {
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          borderWidth: ring ? 2 : 0,
-          padding: ring ? 2 : 0,
-          borderColor: ring ? colors.primary : 'transparent',
-        },
-      ]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.frame, { width: size, height: size, borderRadius: size / 2, backgroundColor: colors.raised }]}
     >
-      {photoUri ? (
-        <Image source={{ uri: photoUri }} style={styles.image} accessibilityLabel={`${name} profile photo`} />
+      {canLoad(photoUri) ? (
+        <Image source={{ uri: photoUri }} style={styles.image} />
       ) : (
-        <View style={[styles.initials, { backgroundColor: tint ?? colors.surface }]}>
-          <Text style={[styles.initialsText, { fontSize: Math.max(12, size * 0.3) }]}>{initials || 'M'}</Text>
-        </View>
+        <Text style={{ color: colors.textPrimary, fontSize: Math.max(12, Math.round(size * 0.35)), fontWeight: '600' }}>
+          {initials}
+        </Text>
       )}
     </View>
   );
 }
-function createStyles(colors: ThemeColors) {
-  return StyleSheet.create({
-  frame: {
-    overflow: 'hidden',
-  },
-  image: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 999,
-  },
-  initials: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 999,
-  },
-  initialsText: {
-    color: colors.text,
-    fontWeight: '700',
-  },
-  });
-}
+
+const styles = StyleSheet.create({
+  frame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  image: { width: '100%', height: '100%' },
+});

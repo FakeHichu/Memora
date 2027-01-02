@@ -1,357 +1,81 @@
-import { useFocusEffect } from 'expo-router';
 import { router } from 'expo-router';
-import React, { useCallback, useState } from 'react';
-import { Alert, Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { radius, spacing, typography, layout, borders } from '@/constants/theme';
-import { useAppTheme } from '@/providers/ThemeProvider';
-import type { ThemeColors } from '@/constants/theme';
-import { getLocalPhotoPosts, clearLocalPhotoPosts, type LocalPhotoPost } from '@/lib/photo-draft';
-import { ProfileSection, ProfileRow, ProfileDivider } from '@/components/ui/ProfileSection';
-import { signOut } from '@/lib/supabase/auth';
-import { hasSupabaseConfig, supabase } from '@/lib/supabase/client';
-import { BackgroundPattern } from '@/components/ui/BackgroundPattern';
-import { useAuth } from '@/hooks/useAuth';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { PhotoGrid } from '@/components/memory/PhotoGrid';
 import { Avatar } from '@/components/ui/Avatar';
-import { useUnifiedCircle } from '@/contexts/CircleContext';
-import { IconButton } from '@/components/ui/IconButton';
+import { Button, IconButton } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Loading } from '@/components/ui/Loading';
+import { Screen } from '@/components/ui/Screen';
+import { spacing, typography, type ThemeColors } from '@/constants/theme';
+import { useCircles } from '@/contexts/CircleContext';
+import { useMyMemories } from '@/hooks/useMyMemories';
+import { useProfile } from '@/hooks/useProfile';
+import { count } from '@/lib/format';
+import { useStyles } from '@/providers/ThemeProvider';
 
-const DEFAULT_PROFILE_PHOTOS = [
-  { id: 'p1', uri: 'https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=600&auto=format&fit=crop', caption: 'Campus Quad' },
-  { id: 'p2', uri: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?w=600&auto=format&fit=crop', caption: 'Classroom vibes' },
-  { id: 'p3', uri: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600&auto=format&fit=crop', caption: 'Study group' },
-];
+const RECENT = 6;
 
 export default function ProfileScreen() {
-  const { colors, mode } = useAppTheme();
-  const styles = createStyles(colors);
-  const { session, isLoading: isAuthLoading } = useAuth();
-  const { circles, refreshCircles } = useUnifiedCircle();
-
-  const [photoCount, setPhotoCount] = useState(0);
-  const [reactionCount, setReactionCount] = useState(0);
-  const [profilePosts, setProfilePosts] = useState<LocalPhotoPost[]>([]);
-  const [supabaseProfile, setSupabaseProfile] = useState<{
-    display_name?: string;
-    email?: string;
-    username?: string;
-    bio?: string;
-    avatar_path?: string | null;
-  } | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const loadData = useCallback(async () => {
-    // Force refresh circles from backend
-    await refreshCircles();
-    
-    // Load local photos
-    try {
-      const posts = await getLocalPhotoPosts();
-      const visiblePosts = posts.filter((p) => !p.isArchived);
-      setProfilePosts(visiblePosts);
-      setPhotoCount(visiblePosts.length);
-      const totalReactions = posts.reduce((sum, p) => {
-        return sum + Object.values(p.reactions || {}).reduce((s, v) => s + (v as number), 0);
-      }, 0);
-      setReactionCount(totalReactions);
-    } catch {}
-
-    // Load Supabase profile
-    if (supabase && session?.user?.id) {
-      try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', session.user.id)
-          .maybeSingle();
-        if (!error && data) {
-          setSupabaseProfile(data);
-        }
-      } catch {}
-    }
-  }, [session, refreshCircles]);
-
-  useFocusEffect(
-    useCallback(() => {
-      let isActive = true;
-      async function fetchData() {
-        setIsLoading(true);
-        await loadData();
-        if (isActive) setIsLoading(false);
-      }
-      fetchData();
-      return () => { isActive = false; };
-    }, [loadData]),
-  );
-
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    await loadData();
-    setIsRefreshing(false);
-  };
-
-  const isSignedIn = Boolean(session?.user);
-  const displayName =
-    supabaseProfile?.display_name ||
-    (session?.user?.user_metadata?.full_name as string | undefined) ||
-    session?.user?.email?.split('@')[0] ||
-    'Memory Keeper';
-  const displayEmail = session?.user?.email || '';
-  const username = supabaseProfile?.username || displayName.toLowerCase().replace(/\s+/g, '_');
-  const avatarUri =
-    (supabaseProfile?.avatar_path?.startsWith('http') ? supabaseProfile.avatar_path : null) ||
-    (session?.user?.user_metadata?.avatar_url as string | undefined) ||
-    (session?.user?.user_metadata?.picture as string | undefined);
-
-  const handleSignOut = async () => {
-    if (hasSupabaseConfig) {
-      await signOut();
-      router.replace('/(auth)/login');
-    }
-  };
-
-  const confirmSignOut = () => {
-    if (Platform.OS === 'web') {
-      if (window.confirm('Sign out of Memora?')) handleSignOut();
-      return;
-    }
-    Alert.alert('Sign out?', 'You will be returned to the login screen.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: handleSignOut },
-    ]);
-  };
+  const styles = useStyles(createStyles);
+  const { user, name, username, avatar, isLoading, refresh: refreshProfile } = useProfile();
+  const { circles } = useCircles();
+  const { memories, refresh } = useMyMemories();
+  const hearts = memories.reduce((sum, memory) => sum + memory.hearts, 0);
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <BackgroundPattern opacity={0.025} />
-      <ScrollView 
-        contentContainerStyle={styles.content} 
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
-            tintColor={colors.accent}
-          />
-        }
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>Profile</Text>
-          <IconButton
-            icon="cog"
-            onPress={() => router.push('/settings')}
-            variant="overlay"
-            size="sm"
-            accessibilityLabel="Open settings"
-          />
-        </View>
-
-        {/* Profile Hero Card */}
-        <View style={styles.profileCard}>
-          <View style={styles.coverPhoto}>
-            {profilePosts[0]?.uri ? (
-              <Image source={{ uri: profilePosts[0].uri }} style={styles.coverImage} resizeMode="cover" />
-            ) : null}
-          </View>
-          <View style={styles.avatarSection}>
-            <View style={styles.avatarWrapper}>
-              <Avatar name={displayName} size={72} ring photoUri={avatarUri} />
-            </View>
-            <View style={styles.nameSection}>
-              <Text style={styles.displayName}>{displayName}</Text>
-              <Text style={styles.username}>@{username}</Text>
+    <Screen
+      title="Profile"
+      tabs
+      action={<IconButton icon="cog" label="Settings" onPress={() => router.push('/settings')} />}
+      onRefresh={() => Promise.all([refreshProfile(), refresh()])}
+    >
+      {isLoading ? (
+        <Loading />
+      ) : !user ? (
+        <EmptyState
+          title="You are not signed in"
+          mood="wave"
+          message="Sign in to share photos with your class."
+          action={{ label: 'Sign in', onPress: () => router.replace('/login') }}
+        />
+      ) : (
+        <>
+          <View style={styles.person}>
+            <Avatar name={name} photoUri={avatar} size={72} />
+            <View style={styles.names}>
+              <Text style={styles.name}>{name}</Text>
+              {username ? <Text style={styles.muted}>@{username}</Text> : null}
             </View>
           </View>
-
-          {/* Stats row: Memories | Circles | Reactions */}
-          <View style={styles.statsRow}>
-            <View style={styles.stat}>
-              <Text style={styles.statValue}>{photoCount}</Text>
-              <Text style={styles.statLabel}>Memories</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.stat}>
-              <Text style={styles.statValue}>{circles.length}</Text>
-              <Text style={styles.statLabel}>Circles</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.stat}>
-              <Text style={styles.statValue}>{reactionCount}</Text>
-              <Text style={styles.statLabel}>Reactions</Text>
-            </View>
-          </View>
-
-          {/* Edit Profile button */}
-          <Pressable
-            style={styles.editProfileBtn}
-            onPress={() => router.push('/edit-profile')}
-            accessibilityRole="button"
-          >
-            <Text style={styles.editProfileBtnText}>Edit Profile</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.memoryGridSection}>
-          <Text style={styles.gridTitle}>Memories</Text>
-          {profilePosts.length > 0 ? (
-            <View style={styles.memoryGrid}>
-              {profilePosts.slice(0, 18).map((post: any) => (
-                <Pressable
-                  key={post.id}
-                  style={styles.memoryTile}
-                  onPress={() => router.push(`/post/${post.id}`)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open memory${post.caption ? `: ${post.caption}` : ''}`}
-                >
-                  <Image source={{ uri: post.uri }} style={styles.memoryTileImage} resizeMode="cover" />
-                </Pressable>
-              ))}
-            </View>
-          ) : (
-            <Text style={styles.emptyMemories}>Your shared memories will appear here. Pull to refresh!</Text>
+          <Text style={styles.stats}>
+            {count(memories.length, 'photo')}, {count(hearts, 'heart')}, {count(circles.length, 'circle')}
+          </Text>
+          <Button title="Edit profile" variant="secondary" onPress={() => router.push('/edit-profile')} />
+        </>
+      )}
+      {memories.length > 0 && (
+        <View style={styles.recent}>
+          <Text style={styles.heading} accessibilityRole="header">
+            Latest photos
+          </Text>
+          <PhotoGrid memories={memories.slice(0, RECENT)} lead />
+          {memories.length > RECENT && (
+            <Button title={`See all ${memories.length}`} variant="quiet" onPress={() => router.navigate('/memories')} />
           )}
         </View>
-
-        <View style={{ height: 100 }} />
-      </ScrollView>
-    </SafeAreaView>
+      )}
+    </Screen>
   );
 }
 
-function createStyles(colors: ThemeColors) {
-  return StyleSheet.create({
-    safeArea: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    content: {
-      width: '100%',
-      maxWidth: layout.maxContentWidth,
-      alignSelf: 'center',
-      paddingBottom: spacing.xxxl + layout.tabBarHeight,
-      gap: spacing.lg,
-    },
-    header: {
-      paddingHorizontal: spacing.lg,
-      paddingTop: spacing.lg,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-    },
-    headerTitle: {
-      ...typography.sans.title2,
-      color: colors.textPrimary,
-      fontWeight: '700',
-    },
-    profileCard: {
-      marginHorizontal: spacing.lg,
-      padding: spacing.lg,
-      backgroundColor: colors.card,
-      borderRadius: radius.xl,
-      borderWidth: borders.thin,
-      borderColor: colors.borderSoft,
-      gap: spacing.lg,
-      overflow: 'hidden',
-    },
-    coverPhoto: {
-      height: 118,
-      marginTop: -spacing.lg,
-      marginHorizontal: -spacing.lg,
-      backgroundColor: colors.surfaceElevated,
-    },
-    coverImage: { width: '100%', height: '100%' },
-    avatarSection: {
-      flexDirection: 'column',
-      alignItems: 'center',
-      gap: spacing.md,
-      marginTop: -52,
-    },
-    avatarWrapper: {},
-    nameSection: {
-      alignItems: 'center',
-    },
-    displayName: {
-      ...typography.sans.title3,
-      color: colors.textPrimary,
-      fontWeight: '700',
-    },
-    username: {
-      ...typography.sans.footnote,
-      color: colors.textMuted,
-      marginTop: 2,
-    },
-    statsRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingTop: spacing.sm,
-      borderTopWidth: borders.hairline,
-      borderTopColor: colors.borderSoft,
-    },
-    stat: {
-      flex: 1,
-      alignItems: 'center',
-      gap: 2,
-    },
-    statValue: {
-      ...typography.sans.title3,
-      color: colors.textPrimary,
-      fontWeight: '700',
-    },
-    statLabel: {
-      ...typography.sans.caption2,
-      color: colors.textMuted,
-      textTransform: 'uppercase',
-      letterSpacing: 0.4,
-    },
-    statDivider: {
-      width: borders.thin,
-      height: 32,
-      backgroundColor: colors.borderSoft,
-    },
-    editProfileBtn: {
-      alignSelf: 'stretch',
-      paddingVertical: 10,
-      alignItems: 'center',
-      backgroundColor: colors.surface1,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: colors.borderSoft,
-      marginTop: 4,
-    },
-    editProfileBtnText: {
-      ...typography.sans.callout,
-      color: colors.textPrimary,
-      fontWeight: '600',
-    },
-    memoryGridSection: {
-      marginHorizontal: spacing.lg,
-      gap: spacing.sm,
-    },
-    gridTitle: {
-      ...typography.sans.title3,
-      color: colors.textPrimary,
-      fontWeight: '700',
-    },
-    memoryGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 5,
-    },
-    memoryTile: {
-      width: '32%',
-      aspectRatio: 1,
-      borderRadius: radius.sm,
-      overflow: 'hidden',
-      backgroundColor: colors.surfaceElevated,
-    },
-    memoryTileImage: { width: '100%', height: '100%' },
-    emptyMemories: {
-      ...typography.sans.footnote,
-      color: colors.textMuted,
-      textAlign: 'center',
-      paddingVertical: spacing.xl,
-    },
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    person: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+    names: { flex: 1, minWidth: 0 },
+    name: { ...typography.title, color: colors.textPrimary },
+    muted: { ...typography.body, color: colors.textMuted },
+    stats: { ...typography.body, color: colors.textSecondary, marginVertical: -spacing.sm },
+    recent: { gap: spacing.md },
+    heading: { ...typography.heading, color: colors.textPrimary },
   });
-}

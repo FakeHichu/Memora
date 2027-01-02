@@ -1,211 +1,125 @@
-# Memora — Class Memory Sharing App
+# Memora
 
-A private, class-based photo sharing application built with React Native (Expo) and a Node.js/Express backend, using Supabase for auth, database, and storage.
+A private photo app for one class. Everyone adds a photo a day, and only people in the circle can see them.
 
-## Status
+Expo and React Native on the front, Express behind it, Supabase for sign-in, database and photo storage.
 
-Cross-user photo sharing is **fully operational** when both the backend and Supabase credentials are configured. Without credentials the app falls back to a login screen (no silent bypass). A user without credentials sees the auth screen, not the main feed.
+## Set up
 
-## Features
+You need Node.js 22.6 or newer and a Supabase project.
 
-### Circles (Classes)
-- Create private circles with auto-generated 8-character join codes
-- Join circles using invite codes
-- Leave any circle you are not the owner of (`DELETE /api/classes/:id/leave`)
-- Switch between multiple circles without logging out
-- Member list visible to all members of the same circle
+1. Install everything from the repository root:
 
-### Shared Memory Feed
-- Upload photos from camera or gallery
-- Photos go to Supabase Storage (`class-photos` bucket, private)
-- Backend signs time-limited download URLs (7-day expiry)
-- Feed loads all posts for the active circle via `GET /api/classes/:id/feed`
-- Pull-to-refresh, loading skeletons, empty states
+   ```bash
+   npm install
+   npm run setup
+   ```
 
-### Interactions
-- Six reaction types: heart, laugh, cry, fire, dead, respect
-- Toggle reactions (re-sending the same type removes it)
-- Comments — any authenticated circle member can comment
-- Edit and delete own comments
+2. Run every file in `database/migrations` in the Supabase SQL editor, in order from 001 to 010. Do not skip 009, which turns on row level security.
 
-### Security
-- JWT authentication via Supabase Auth on every backend request
-- Row Level Security on all tables (see migrations 003, 007, 008, 009)
-- Storage bucket is private; only class members can read their class folder
-- Owners cannot leave their own class (must transfer ownership first)
-- Service-role key is backend-only; never sent to clients
+3. Copy the example settings and fill them in:
 
-### Themes
-- **Default**: Catppuccin Mocha (dark) — `#1E1E2E` base, `#B4BEFE` lavender accent
-- **Light**: Catppuccin Latte — `#EFF1F5` base, `#7287FD` lavender accent
-- Persisted across restarts; switchable from Profile → Appearance
+   ```bash
+   cp backend/.env.example backend/.env
+   cp frontend/.env.example frontend/.env
+   ```
 
----
+   | File | Value | What it is |
+   | --- | --- | --- |
+   | `backend/.env` | `SUPABASE_URL` | Your project address |
+   | `backend/.env` | `SUPABASE_SERVICE_ROLE_KEY` | Secret. Only the backend may hold it |
+   | `frontend/.env` | `EXPO_PUBLIC_SUPABASE_URL` | Your project address |
+   | `frontend/.env` | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | The public key |
+   | `frontend/.env` | `EXPO_PUBLIC_BACKEND_URL` | `http://localhost:4000`, or your computer's network address when testing on a phone |
 
-## Quick Start
+   Never commit `.env` files. The Android emulator cannot see `localhost`, so the app swaps in `10.0.2.2` for you.
 
-### Prerequisites
-- Node.js 18+
-- A Supabase project
-- Expo CLI (`npm install -g expo-cli`)
+4. Start the API and the app together:
 
-### 1. Database
+   ```bash
+   npm run dev
+   ```
 
-Run migrations in the Supabase SQL editor in order:
+   The API runs on port 4000. The app opens in the browser. For a phone or emulator, run `npm run android` or `npm run ios` in `frontend`.
 
-```
-database/migrations/001_initial_schema.sql
-database/migrations/002_class_creation_rpc.sql
-database/migrations/003_daily_photo_storage_policies.sql
-database/migrations/004_extended_schema.sql
-database/migrations/005_comments_reactions.sql
-database/migrations/006_fix_class_creation_function.sql
-database/migrations/007_circles_implementation.sql
-database/migrations/008_fixes_and_improvements.sql   ← adds member_count, bio, join_requests
-database/migrations/009_rls_security_fixes.sql        ← RLS on all previously unprotected tables
-```
+## Commands
 
-### 2. Backend
+Run these from the root.
 
-```bash
-cd backend
-npm install
-cp .env.example .env
-# Fill in SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
-npm run dev
-```
+| Command | Does |
+| --- | --- |
+| `npm run dev` | Starts the API and the web app |
+| `npm run check` | Types, lint and tests. Run before every commit |
+| `npm run build:backend` | Builds the API |
 
-Runs on `http://localhost:4000`.
+## What it does
 
-### 3. Frontend
+- **Home** shows the active circle's photos. Tap to open, double tap to heart.
+- **Today's idea** suggests something to photograph. It is the same for everyone and can be ignored.
+- **Throwback** on Home brings back photos from this day a week, month or year ago.
+- **Calendar** shows the circle's photos day by day.
+- **Monthly recap** plays a month's totals and its 12 most hearted photos.
+- **Who took this?** is a guessing game with recent photos. Scores are not saved.
+- **Daily reminder** is off until someone turns it on in settings. Phones only.
+- **Circle** holds the invite code, all photos, members, and switching, joining or leaving.
+- **Add photo** shares one photo a day. A second one the same day replaces the first.
+- **Memories** shows your own photos by month, with search.
+- **Profile** has your name, picture, theme and sign out.
 
-```bash
-cd frontend
-npm install
-cp .env.example .env
-# Fill in EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY, EXPO_PUBLIC_BACKEND_URL
-npx expo start
-```
+People who are not signed in can keep photos on their device. Those are never uploaded.
 
-**Platform-specific backend URLs:**
-| Platform | `EXPO_PUBLIC_BACKEND_URL` |
-|---|---|
-| Web / iOS Simulator | `http://localhost:4000` |
-| Android Emulator | `http://10.0.2.2:4000` |
-| Physical device | `http://<your-local-ip>:4000` |
+### Home screen widgets (Android)
 
----
+- **Memora today**: the latest photo, who has added one today, and the cat.
+- **Memora cat**: asleep once your photo for the day is in.
 
-## Environment Variables
+They need a new app build, because widgets do not work in Expo Go. They are listed in `frontend/app.json` and drawn in `frontend/components/widgets`.
 
-### Backend (`backend/.env`)
-
-```env
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-PORT=4000
-NODE_ENV=development
-```
-
-### Frontend (`frontend/.env`)
-
-```env
-EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-EXPO_PUBLIC_BACKEND_URL=http://localhost:4000
-```
-
-> ⚠️ Never commit `.env` files. The service role key must only exist on the backend.
-
----
-
-## Project Structure
+## Structure
 
 ```
-memora/
-├── backend/
-│   └── src/
-│       ├── controllers/   route handlers
-│       ├── services/      business logic
-│       ├── repositories/  database access (Supabase admin client)
-│       ├── middleware/    auth (JWT) + error handler
-│       ├── validators/    Zod schemas
-│       └── routes/        Express routers
-├── frontend/
-│   ├── app/
-│   │   ├── (auth)/        login · register · forgot-password · callback
-│   │   ├── (onboarding)/  create-class · join-class · welcome
-│   │   └── (tabs)/        home · memories · create · circle · profile
-│   ├── components/
-│   │   ├── circle/        CircleHomeSection · CircleSwitcher · …
-│   │   └── ui/            Button · Avatar · MemoryCard · MemoraTabBar · …
-│   ├── constants/theme.ts  Catppuccin Mocha + Latte design tokens
-│   ├── contexts/          CircleContext (active circle, join, leave)
-│   ├── hooks/             useAuth · useClass · useCircleFeed · …
-│   └── providers/         ThemeProvider (default: dark)
-└── database/migrations/
+backend/src/
+  routes → controllers → services → repositories
+  middleware/         sign-in check and error handler
+  validators/         request checks (tests are in backend/tests)
+frontend/
+  app/                screens, one file per address
+  components/ui/      shared controls: Screen, Button, TextField, List, TabBar
+  components/memory/  photos: Photo, PhotoGrid, FeedPost, HeartButton
+  constants/theme.ts  every color, size, text style and spring
+  contexts/           the circles you belong to and the active one
+  hooks/              session, profile, feed, your own photos
+  lib/                API calls, uploads, device storage, dates, dialogs
+database/migrations/  SQL, applied by hand
+docs/                 product spec and longer notes
 ```
 
----
+To change the look, edit `constants/theme.ts`. Screens hold no colors of their own. For movement, use `Touchable` for anything pressed and `SlidingPill` to mark a choice. Animations stop when the device asks for reduced motion.
 
-## API Reference
+## API
 
-All routes require `Authorization: Bearer <access_token>` except `/api/health` and `/api/ready`.
+Every route needs `Authorization: Bearer <access_token>`, except `/api/health` and `/api/ready`.
 
-### Classes
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/classes` | Create a class |
-| `POST` | `/api/classes/join` | Join via invite code |
-| `GET` | `/api/classes` | List user's classes |
-| `GET` | `/api/classes/:id` | Class details |
-| `GET` | `/api/classes/:id/members` | Member list |
-| `GET` | `/api/classes/:id/feed` | All posts in class |
-| `GET` | `/api/classes/:id/feed/today` | Posts + today status |
-| `DELETE` | `/api/classes/:id/leave` | Leave a class (non-owners) |
+| Method | Path | Does |
+| --- | --- | --- |
+| `GET` `POST` | `/api/classes` | List your circles, create one |
+| `POST` | `/api/classes/join` | Join with an invite code |
+| `GET` | `/api/classes/:id` | Circle details |
+| `GET` | `/api/classes/:id/members` | Members |
+| `GET` | `/api/classes/:id/feed` | The latest 50 photos, with links that last one hour. Add `from` and `to` (ISO times) for a period, or `mine=1` for your own. Both return up to 1,000 |
+| `GET` | `/api/prompts/today` | Today's idea |
+| `DELETE` | `/api/classes/:id/leave` | Leave. Owners cannot |
+| `POST` | `/api/posts/upload` | Upload a photo |
+| `POST` | `/api/posts` | Create a post |
+| `PATCH` `DELETE` | `/api/posts/:id` | Edit the caption or delete. Author only |
+| `POST` | `/api/posts/:id/reactions` | Add a reaction, or remove it if it is already there |
+| `GET` `POST` | `/api/posts/:id/comments` | Read or add comments |
+| `PATCH` `DELETE` | `/api/posts/:id/comments/:commentId` | Edit or delete your own comment |
 
-### Posts
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/posts/upload` | Upload photo to storage |
-| `POST` | `/api/posts` | Create post record |
-| `PATCH` | `/api/posts/:id` | Update caption |
-| `DELETE` | `/api/posts/:id` | Delete own post |
-| `POST` | `/api/posts/:id/reactions` | Toggle reaction |
-| `POST` | `/api/posts/:id/comments` | Add comment |
-| `GET` | `/api/posts/:id/comments` | List comments |
-| `PATCH` | `/api/posts/:id/comments/:cid` | Edit own comment |
-| `DELETE` | `/api/posts/:id/comments/:cid` | Delete own comment |
-| `POST` | `/api/posts/:id/comments/:cid/reactions` | React to comment |
+The code calls a circle a "class" in the database and API. `/api/circles` is a separate, older feature for groups inside a class, and the app does not use it.
 
-### Circles (sub-groups, migration 007)
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/circles` | Create circle inside a class |
-| `GET` | `/api/circles` | User's circles |
-| `POST` | `/api/circles/:id/join` | Join circle |
-| `GET` | `/api/circles/:id/feed` | Circle posts feed |
+## Privacy
 
----
-
-## Security Notes
-
-- Migrations 008 and 009 must be run to close the gaps left by migrations 004 and 005.
-- 004 and 005 used `grant all ... to public, anon, authenticated` without enabling RLS. Migration 009 enables RLS on all 17 affected tables and revokes the `anon` grants.
-- The `class_members` SELECT policy was narrowed in 003 (self-read only). Migration 009 replaces it with a policy that allows members to see everyone in classes they belong to.
-- The splash screen routes unauthenticated users to the login screen regardless of Supabase configuration state; there is no silent bypass into the main app.
-
----
-
-## Development Commands
-
-```bash
-# Frontend
-npx expo start              # dev server
-npx tsc --noEmit            # type check (0 errors expected)
-npx eslint . --max-warnings=0
-
-# Backend
-npm run dev                 # ts-node dev server
-npx tsc --noEmit            # type check (0 errors expected)
-```
+- The photo bucket is private. Photos open only through links that expire.
+- Row level security covers every table once migration 009 has run.
+- The backend uses the service-role key, which skips those rules, so each service checks membership itself.

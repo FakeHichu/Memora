@@ -3,74 +3,46 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dateStamp, groupByMonth, timeAgo } from '../../frontend/lib/format.ts';
+import { resolveBackendUrl } from '../../frontend/lib/backend-url.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..', '..');
 
-// Mirror pure resolver test logic by importing compiled/transpiled logic or evaluating directly
-// Here we load frontend/lib/api-config.ts source checks AND run the pure URL resolution rules via tsx.
-function resolveBackendUrlForTest({ configuredUrl = '', platformOS, isDev = true }) {
-  const DEFAULT_PORT = '4000';
-  const normalizeUrl = (url) => url.trim().replace(/\/+$/, '');
-  const configured = normalizeUrl(configuredUrl);
-
-  if (platformOS === 'web') {
-    return configured || `http://localhost:${DEFAULT_PORT}`;
-  }
-  if (platformOS === 'android') {
-    if (!configured) {
-      return `http://10.0.2.2:${DEFAULT_PORT}`;
-    }
-    if (isDev) {
-      try {
-        const parsed = new URL(configured);
-        if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
-          parsed.hostname = '10.0.2.2';
-          return normalizeUrl(parsed.toString());
-        }
-      } catch {
-        // return as-is
-      }
-    }
-    return configured;
-  }
-  return configured || `http://localhost:${DEFAULT_PORT}`;
-}
-
 test('Android emulator resolves backend URL to 10.0.2.2 when unset or localhost in dev', () => {
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: '', platformOS: 'android', isDev: true }),
+    resolveBackendUrl({ configuredUrl: '', platformOS: 'android', isDev: true }),
     'http://10.0.2.2:4000',
   );
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: 'http://localhost:4000/', platformOS: 'android', isDev: true }),
+    resolveBackendUrl({ configuredUrl: 'http://localhost:4000/', platformOS: 'android', isDev: true }),
     'http://10.0.2.2:4000',
   );
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: 'http://127.0.0.1:4500', platformOS: 'android', isDev: true }),
+    resolveBackendUrl({ configuredUrl: 'http://127.0.0.1:4500', platformOS: 'android', isDev: true }),
     'http://10.0.2.2:4500',
   );
 });
 
 test('Android preserves LAN IP and production HTTPS URLs', () => {
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: 'http://192.168.1.42:4000/', platformOS: 'android', isDev: true }),
+    resolveBackendUrl({ configuredUrl: 'http://192.168.1.42:4000/', platformOS: 'android', isDev: true }),
     'http://192.168.1.42:4000',
   );
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: 'https://api.memora.app/', platformOS: 'android', isDev: false }),
+    resolveBackendUrl({ configuredUrl: 'https://api.memora.app/', platformOS: 'android', isDev: false }),
     'https://api.memora.app',
   );
 });
 
 test('Web and iOS resolve localhost by default and preserve configured URLs', () => {
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: '', platformOS: 'web', isDev: true }),
+    resolveBackendUrl({ configuredUrl: '', platformOS: 'web', isDev: true }),
     'http://localhost:4000',
   );
   assert.equal(
-    resolveBackendUrlForTest({ configuredUrl: 'https://api.memora.app', platformOS: 'ios', isDev: false }),
+    resolveBackendUrl({ configuredUrl: 'https://api.memora.app', platformOS: 'ios', isDev: false }),
     'https://api.memora.app',
   );
 });
@@ -84,7 +56,8 @@ test('Duplicate upload module is removed and no callers import photo-upload-v2',
   const feedHook = fs.readFileSync(path.join(repoRoot, 'frontend/hooks/useCircleFeed.ts'), 'utf8');
 
   assert.doesNotMatch(feedHook, /photo-upload-v2/);
-  assert.match(feedHook, /\/api\/classes\/\$\{circleId\}\/feed/);
+  const memories = fs.readFileSync(path.join(repoRoot, 'frontend/lib/memories.ts'), 'utf8');
+  assert.match(memories, /\/classes\/\$\{circleId\}\/feed/);
   assert.match(feedHook, /table:\s*'daily_posts'/);
 });
 
@@ -94,7 +67,7 @@ test('Canonical postMemoryToCircle never saves locally or fakes success', () => 
   assert.match(uploadSrc, /cleanupUploadedObject\(photoPath\)/);
   assert.match(uploadSrc, /Please sign in to share photos with your circle\./);
   assert.match(uploadSrc, /You must be a member of this circle to upload photos\./);
-  assert.match(uploadSrc, /if \(!uploadResult\?\.photoPath\)/);
+  assert.match(uploadSrc, /if \(!photoPath\) throw/);
 });
 
 test('Fake sample feed posts and members are removed from home and circle screens', () => {
@@ -105,7 +78,6 @@ test('Fake sample feed posts and members are removed from home and circle screen
   assert.doesNotMatch(homeSrc, /DEFAULT_FEED_POSTS/);
   assert.doesNotMatch(circleSrc, /DEFAULT_CIRCLE_POSTS/);
   assert.doesNotMatch(circleSrc, /DEFAULT_MEMBERS/);
-  assert.match(circleSrc, /if \(!result\.ok\)/);
   assert.match(createSrc, /if \(!result\.ok\)/);
   assert.doesNotMatch(circleSrc, /images\.unsplash\.com/);
 });
@@ -139,4 +111,25 @@ test('Backend enforces photoPath scoping and shorter signed URL expiry', () => {
   assert.match(controllerSrc, /includes\("\.\."\)/);
   assert.match(controllerSrc, /createSignedDownloadUrl\(uploadedPath, 3600\)/);
   assert.match(serviceSrc, /3600,/);
+});
+
+test('Member list reads profile columns that exist', () => {
+  const src = fs.readFileSync(path.join(repoRoot, 'backend/src/services/class.service.ts'), 'utf8');
+  assert.match(src, /select\("id, username, display_name, avatar_path"\)/);
+  assert.doesNotMatch(src, /full_name/);
+});
+
+test('Dates read well and bad dates stay blank', () => {
+  const now = Date.parse('2027-01-02T12:00:00Z');
+  assert.equal(dateStamp('2027-01-02T12:00:00'), "2 JAN '27");
+  assert.equal(dateStamp('nonsense'), '');
+  assert.equal(timeAgo('2027-01-02T11:59:40Z', now), 'Just now');
+  assert.equal(timeAgo('2027-01-02T09:00:00Z', now), '3h ago');
+  assert.equal(timeAgo('nonsense', now), '');
+});
+
+test('Photos are grouped by month in order', () => {
+  const at = (createdAt) => ({ createdAt });
+  const groups = groupByMonth([at('2027-01-02T12:00:00'), at('2027-01-01T12:00:00'), at('2026-12-30T12:00:00')]);
+  assert.deepEqual(groups.map((group) => group.items.length), [2, 1]);
 });

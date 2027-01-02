@@ -78,25 +78,6 @@ export async function exchangeAuthCodeOnce(code: string): Promise<ExchangeResult
   return exchangePromise;
 }
 
-export async function signInWithEmail(email: string, password: string) {
-  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  return { data, error };
-}
-
-export async function signUpWithEmail(email: string, password: string, displayName?: string) {
-  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: { display_name: displayName },
-      emailRedirectTo: getAuthRedirectUri(),
-    },
-  });
-  return { data, error };
-}
-
 export async function signInWithGoogle() {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
 

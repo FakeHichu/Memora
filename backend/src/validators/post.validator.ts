@@ -8,3 +8,8 @@ export const createPostSchema = z.object({
 export const updateCaptionSchema = z.object({
   caption: z.string().max(280).nullable().optional(),
 });
+export const feedQuerySchema = z.object({
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  mine: z.literal("1").optional(),
+});

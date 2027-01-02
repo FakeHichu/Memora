@@ -1,57 +1,47 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  darkColors,
-  lightColors,
-  type ThemeColors,
-  type ThemeMode,
-} from '@/constants/theme';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { themes, type ThemeColors, type ThemeMode } from '@/constants/theme';
 
-const THEME_STORAGE_KEY = 'memora_theme_mode';
+const STORAGE_KEY = 'memora_theme_mode';
 
-type AppThemeContextValue = {
-  mode: ThemeMode;
-  colors: ThemeColors;
-  setMode: (mode: ThemeMode) => void;
-  toggleMode: () => void;
-};
+type ThemeValue = { mode: ThemeMode; colors: ThemeColors; setMode: (mode: ThemeMode) => void };
 
-const AppThemeContext = createContext<AppThemeContextValue | null>(null);
+const ThemeContext = createContext<ThemeValue | null>(null);
 
 export function ThemeProvider({ children }: React.PropsWithChildren) {
   const [mode, setModeState] = useState<ThemeMode>('dark');
 
   useEffect(() => {
-    AsyncStorage.getItem(THEME_STORAGE_KEY)
+    AsyncStorage.getItem(STORAGE_KEY)
       .then((stored) => {
-        if (stored === 'light' || stored === 'dark') {
-          setModeState(stored);
-        }
+        if (stored === 'light' || stored === 'dark') setModeState(stored);
       })
       .catch(() => undefined);
   }, []);
 
-  const setMode = (newMode: ThemeMode) => {
-    setModeState(newMode);
-    AsyncStorage.setItem(THEME_STORAGE_KEY, newMode).catch(() => undefined);
-  };
-
-  const toggleMode = () => {
-    const nextMode: ThemeMode = mode === 'dark' ? 'light' : 'dark';
-    setMode(nextMode);
-  };
-
-  const colors = mode === 'light' ? lightColors : darkColors;
-
-  return (
-    <AppThemeContext.Provider value={{ mode, colors, setMode, toggleMode }}>
-      {children}
-    </AppThemeContext.Provider>
+  const value = useMemo<ThemeValue>(
+    () => ({
+      mode,
+      colors: themes[mode],
+      setMode: (next) => {
+        setModeState(next);
+        AsyncStorage.setItem(STORAGE_KEY, next).catch(() => undefined);
+      },
+    }),
+    [mode],
   );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useAppTheme() {
-  const context = useContext(AppThemeContext);
-  if (!context) throw new Error('useAppTheme must be used inside ThemeProvider.');
-  return context;
+  const value = useContext(ThemeContext);
+  if (!value) throw new Error('useAppTheme must be used inside ThemeProvider.');
+  return value;
+}
+
+/** Builds a stylesheet from the active theme and rebuilds it only when the theme changes. */
+export function useStyles<T>(create: (colors: ThemeColors) => T): T {
+  const { colors } = useAppTheme();
+  return useMemo(() => create(colors), [create, colors]);
 }

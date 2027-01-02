@@ -1,41 +1,39 @@
+import { BricolageGrotesque_600SemiBold } from '@expo-google-fonts/bricolage-grotesque/600SemiBold';
+import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
-import React from 'react';
-import { View, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import React from 'react';
+import { View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ThemeProvider, useAppTheme } from '@/providers/ThemeProvider';
 import { ToastProvider } from '@/components/ui/Toast';
-import { CommandPaletteProvider } from '@/components/ui/CommandPalette';
 import { CircleProvider } from '@/contexts/CircleContext';
+import { ThemeProvider, useAppTheme } from '@/providers/ThemeProvider';
 
 export default function RootLayout() {
+  const [loaded, failed] = useFonts({ BricolageGrotesque_600SemiBold });
+  if (!loaded && !failed) return null;
   return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <CircleProvider>
-          <ToastProvider>
-            <CommandPaletteProvider>
-              <RootNavigator />
-            </CommandPaletteProvider>
-          </ToastProvider>
-        </CircleProvider>
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <CircleProvider>
+            <ToastProvider>
+              <Navigator />
+            </ToastProvider>
+          </CircleProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
-function RootNavigator() {
-  const { mode, colors: themeColors } = useAppTheme();
+
+function Navigator() {
+  const { mode, colors } = useAppTheme();
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.background }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          animation: 'slide_from_right',
-          contentStyle: { backgroundColor: themeColors.background },
-          navigationBarColor: Platform.OS === 'android' ? themeColors.background : undefined,
-        }}
-      />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
     </View>
   );
 }

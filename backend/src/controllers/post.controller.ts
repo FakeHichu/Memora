@@ -5,7 +5,7 @@ import { ClassRepository } from "../repositories/class.repository.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import {
   createPostSchema,
-  updateCaptionSchema,
+  feedQuerySchema, updateCaptionSchema,
 } from "../validators/post.validator.js";
 import { reactionSchema } from "../validators/reaction.validator.js";
 export class PostController {
@@ -113,7 +113,16 @@ export class PostController {
   ) {
     try {
       const classId = Array.isArray(req.params.classId) ? req.params.classId[0] : req.params.classId;
-      const feed = await PostService.getClassFeed(classId, req.userId);
+      const query = feedQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        return res.status(400).json({ ok: false, message: "Invalid feed dates" });
+      }
+      const { from, to, mine } = query.data;
+      const feed = await PostService.getClassFeed(classId, req.userId, {
+        from,
+        to,
+        userId: mine ? req.userId : undefined,
+      });
       return res.json({ ok: true, ...feed });
     } catch (err) {
       next(err);
