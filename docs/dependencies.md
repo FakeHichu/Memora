@@ -1,4 +1,4 @@
-# 10_DEPENDENCY_MAPPING.md
+# Dependencies
 
 ## File and Function Dependency Maps
 

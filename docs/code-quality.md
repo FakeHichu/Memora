@@ -1,4 +1,4 @@
-# 13_CODE_QUALITY_AND_RECOMMENDATIONS.md
+# Code quality
 
 ## Code Quality Analysis and Improvement Recommendations
 

@@ -54,9 +54,7 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen name="class" options={{ href: null }} />
-      <Tabs.Screen name="today" options={{ href: null }} />
       <Tabs.Screen name="search" options={{ href: null }} />
-      <Tabs.Screen name="discover" options={{ href: null }} />
       <Tabs.Screen name="yearbook" options={{ href: null }} />
     </Tabs>
   );

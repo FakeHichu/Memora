@@ -162,7 +162,7 @@ src/
 
 - **Fix bug**: 
   1. Reproduce issue locally
-  2. Trace through the critical paths documented in `04_FUNCTION_DOCUMENTATION.md`
+  2. Trace through the critical paths documented in `workflow.md`
   3. Fix at appropriate layer (repo → service → controller → middleware)
   4. Test manually or add test
 
@@ -329,8 +329,8 @@ flowchart TD
 1. Check `.env` credentials are correct
 2. Check backend console for errors
 3. Check frontend console for warnings
-4. Refer to `04_FUNCTION_DOCUMENTATION.md` execution flows
-5. Check `12_CODE_QUALITY_AND_RECOMMENDATIONS.md` for known issues
+4. Refer to `workflow.md` execution flows
+5. Check `code-quality.md` for known issues
 
 ---
 
@@ -368,7 +368,7 @@ npm run web     # Start web version
 
 ```
 Memora/
-├── PROJECT_DOCUMENTATION/    ← This docs folder (15 files)
+├── docs/                     ← This docs folder
 ├── backend/
 │   ├── src/
 │   │   ├── index.ts          ← Entry point
@@ -383,8 +383,7 @@ Memora/
 │   │   └── lib/supabase.ts   ← Supabase client
 │   └── package.json
 ├── frontend/
-│   ├── src/
-│   │   ├── app/              ← Expo Router navigation
+│   ├── app/              ← Expo Router navigation
 │   │   ├── hooks/            ← Custom hooks
 │   │   ├── lib/              ← Utilities
 │   │   ├── components/       ← UI
@@ -402,11 +401,11 @@ Memora/
 
 **When stuck, check these resources**:
 
-1. **This documentation**: All 15 files in `PROJECT_DOCUMENTATION/`
+1. **This documentation**: the files in `docs/`
 2. **Code comments**: Most critical functions have inline documentation
-3. **Execution flows**: `04_FUNCTION_DOCUMENTATION.md` has detailed step-by-step
-4. **Architecture**: `02_SYSTEM_ARCHITECTURE.md` and `13_COMPLETE_PROJECT_WORKFLOW.md`
-5. **Known issues**: `12_CODE_QUALITY_AND_RECOMMENDATIONS.md` lists all documented gaps
+3. **Execution flows**: `workflow.md` has them step by step
+4. **Architecture**: `workflow.md`
+5. **Known issues**: `code-quality.md` lists all documented gaps
 
 **Questions to ask when modifying**:
 

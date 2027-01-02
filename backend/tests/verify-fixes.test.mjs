@@ -81,12 +81,8 @@ test('Duplicate upload module is removed and no callers import photo-upload-v2',
     false,
     'frontend/lib/photo-upload-v2.ts should be removed',
   );
-  const circleV2 = fs.readFileSync(path.join(repoRoot, 'frontend/app/(tabs)/circle-v2.tsx'), 'utf8');
-  const modal = fs.readFileSync(path.join(repoRoot, 'frontend/components/circle/UploadProgressModal.tsx'), 'utf8');
   const feedHook = fs.readFileSync(path.join(repoRoot, 'frontend/hooks/useCircleFeed.ts'), 'utf8');
 
-  assert.doesNotMatch(circleV2, /photo-upload-v2/);
-  assert.doesNotMatch(modal, /photo-upload-v2/);
   assert.doesNotMatch(feedHook, /photo-upload-v2/);
   assert.match(feedHook, /\/api\/classes\/\$\{circleId\}\/feed/);
   assert.match(feedHook, /table:\s*'daily_posts'/);

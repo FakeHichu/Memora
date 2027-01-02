@@ -39,3 +39,7 @@ coverage/
 
 # TypeScript
 *.tsbuildinfo
+
+# Local tool output
+output/
+.playwright-cli/

@@ -1,4 +1,4 @@
-# 14_COMPLETE_PROJECT_WORKFLOW.md
+# How Memora works
 
 ## Consolidated Workflow Explanation
 

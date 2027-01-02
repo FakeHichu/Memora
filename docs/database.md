@@ -1,4 +1,4 @@
-# 08_DATABASE_DOCUMENTATION.md
+# Database
 
 ## Models, Tables, Relationships, and Queries
 
